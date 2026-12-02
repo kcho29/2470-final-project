@@ -8,6 +8,16 @@ export TOKENIZERS_PARALLELISM=false
 export VLLM_WORKER_MULTIPROC_METHOD=spawn
 mkdir -p "$WORK"/{calib,scores,keep,ckpt,eval,logs}
 
+# Twin jobs (submit.sh FORCE=both: one copy on condo, one on scavenger, same job name). Whichever starts first
+# cancels the other while it is still pending. If both started at once, the higher job id steps aside.
+if [ -n "${TWIN:-}" ] && [ -n "${SLURM_JOB_ID:-}" ]; then
+  _twins=$(squeue -h -u "$USER" --name="$SLURM_JOB_NAME" -o "%i %T" | awk -v me="$SLURM_JOB_ID" '$1 != me' || true)
+  _pend=$(awk '$2 == "PENDING" {print $1}' <<< "$_twins")
+  if [ -n "$_pend" ]; then echo "[common] twin: cancelling pending copy $_pend"; scancel $_pend || true; fi
+  _older=$(awk -v me="$SLURM_JOB_ID" '$2 != "PENDING" && $1 + 0 < me + 0 {print $1}' <<< "$_twins")
+  if [ -n "$_older" ]; then echo "[common] twin $_older already running; exiting"; exit 0; fi
+fi
+
 NGPU=${SLURM_GPUS_ON_NODE:-$( (nvidia-smi -L 2>/dev/null || true) | wc -l)}
 export NGPU
 cd "$PROJ"
@@ -38,4 +48,4 @@ export VLLM_USE_FLASHINFER_SAMPLER=0
 
 # map a domain to its calibration benchmark (keep in sync with easyep/data.py CALIBRATION)
 calib_bench() { case "$1" in math) echo aime23;; science) echo gpqa_main_nodiamond;; medical) echo medqa_train;; code) echo lcb_v3;; esac; }
-eval_benches() { case "$1" in math) echo "aime24 aime25 hmmt25";; science) echo gpqa_diamond;; medical) echo medqa_test;; all) echo "aime24 aime25 hmmt25 gpqa_diamond medqa_test";; esac; }
+eval_benches() { case "$1" in math) echo "aime24 aime25 hmmt25";; math_broad) echo "math500 gsm8k";; science) echo gpqa_diamond;; medical) echo medqa_test;; all) echo "aime24 aime25 hmmt25 gpqa_diamond medqa_test";; esac; }

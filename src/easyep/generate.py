@@ -18,7 +18,7 @@ import numpy as np
 from . import data
 from .grade import grade
 
-DEFAULT_N = {"aime24": 8, "aime25": 8, "hmmt25": 8, "gpqa_diamond": 4, "medqa_test": 1}
+DEFAULT_N = {"aime24": 8, "aime25": 8, "hmmt25": 8, "gpqa_diamond": 4, "medqa_test": 1, "math500": 1, "gsm8k": 1}
 
 
 def _safe_grade(item, text):
@@ -89,12 +89,14 @@ def main():
         temp = 0.2 if items[0]["kind"] == "code" and args.temperature == 0.6 else args.temperature
         s0 = len(prompts)
         for it in items:
-            text = tok.apply_chat_template([{"role": "user", "content": it["prompt"]}], tokenize=False,
-                                           add_generation_prompt=True, enable_thinking=not args.no_think)
+            tpl_kw = dict(tokenize=False, add_generation_prompt=True)
+            if "enable_thinking" in (getattr(tok, "chat_template", "") or ""):
+                tpl_kw["enable_thinking"] = not args.no_think
+            text = tok.apply_chat_template([{"role": "user", "content": it["prompt"]}], **tpl_kw)
             ids = tok(text, add_special_tokens=False).input_ids
             prompts.append({"prompt_token_ids": ids})
             sps.append(SamplingParams(n=n, temperature=temp, top_p=args.top_p, top_k=args.top_k,
-                                      max_tokens=args.max_model_len - len(ids), seed=args.seed))
+                                      max_tokens=max(1, args.max_model_len - len(ids)), seed=args.seed))
         jobs.append((bench, items, n, s0, len(prompts)))
     if not jobs:
         return

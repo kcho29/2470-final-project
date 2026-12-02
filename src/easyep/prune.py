@@ -36,19 +36,24 @@ def resolve(model: str) -> Path:
     return Path(snapshot_download(model, allow_patterns=["*.json", "*.safetensors", "*.txt", "*.model"]))
 
 
-def prune_checkpoint(src: str | Path, keep: dict[int, list[int]], out: str | Path, shard_gb: float = 5.0):
+def prune_checkpoint(src: str | Path, keep: dict[int, list[int]] | None, out: str | Path, shard_gb: float = 5.0,
+                     expert_fn=None):
+    """keep=None keeps every expert. expert_fn(layer, orig_expert, name, tensor) -> tensor, if given, transforms each
+    kept expert tensor before it is written (used by easyep.quant for fake quantization)."""
     src, out = resolve(str(src)), Path(out)
     out.mkdir(parents=True, exist_ok=True)
+    keep = keep or {}
     sizes = {len(v) for v in keep.values()}
-    assert len(sizes) == 1, "fixed per-layer ratio required (same M in every layer)"
-    m = sizes.pop()
+    assert len(sizes) <= 1, "fixed per-layer ratio required (same M in every layer)"
+    m = sizes.pop() if sizes else json.load(open(src / "config.json"))["num_experts"]
     remap = {l: {old: new for new, old in enumerate(sorted(ks))} for l, ks in keep.items()}
     rows = {l: sorted(ks) for l, ks in keep.items()}
 
     idx_path = src / "model.safetensors.index.json"
     shards = sorted(set(json.load(open(idx_path))["weight_map"].values())) if idx_path.exists() else ["model.safetensors"]
 
-    weight_map, buf, buf_bytes, n_out = {}, {}, 0, 0
+    # Router weights go to their own (last, tiny) shard, so easyep.heal rewrites only that shard and hard-links the rest.
+    weight_map, buf, buf_bytes, n_out, gates = {}, {}, 0, 0, {}
 
     def flush():
         nonlocal buf, buf_bytes, n_out
@@ -73,14 +78,20 @@ def prune_checkpoint(src: str | Path, keep: dict[int, list[int]], out: str | Pat
                     else:
                         k_new = k
                     t = f.get_tensor(k)
-                elif mg and int(mg.group(1)) in rows:
-                    k_new, t = k, f.get_tensor(k)[rows[int(mg.group(1))]].contiguous()
+                    if expert_fn is not None:
+                        t = expert_fn(l, e, me.group(4), t)
+                elif mg:
+                    t = f.get_tensor(k)
+                    gates[k] = t[rows[int(mg.group(1))]].contiguous() if int(mg.group(1)) in rows else t
+                    continue
                 else:
                     k_new, t = k, f.get_tensor(k)
                 buf[k_new] = t
                 buf_bytes += t.numel() * t.element_size()
                 if buf_bytes > shard_gb * 1e9:
                     flush()
+    flush()
+    buf = gates
     flush()
     # rename to the standard -of-N scheme
     total = n_out
@@ -99,7 +110,8 @@ def prune_checkpoint(src: str | Path, keep: dict[int, list[int]], out: str | Pat
     for f in src.iterdir():
         if f.suffix in {".json", ".txt", ".model", ".jinja"} and f.name not in {"config.json", "model.safetensors.index.json"}:
             shutil.copy(f, out / f.name)
-    json.dump({str(l): rows[l] for l in rows}, open(out / "easyep_keep.json", "w"))
+    if rows:
+        json.dump({str(l): rows[l] for l in rows}, open(out / "easyep_keep.json", "w"))
     print(f"[prune] wrote {out} with {m} experts/layer")
     return out
 

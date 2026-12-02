@@ -9,5 +9,7 @@
 set -euo pipefail
 source "$HOME/easyep/slurm/common.sh"
 DOM=$1
-"$VLLM_PY" -m easyep.generate --model "$MODEL" --benches "$(calib_bench "$DOM")" --limit 25 --n 1 \
-  --save-tokens --tp "$NGPU" --tag "calib_$DOM" --out-dir "$WORK/calib/$DOM"
+LIM=${LIMIT:-25}
+OUT=${OUT_SUB:-$DOM}
+"$VLLM_PY" -m easyep.generate --model "$MODEL" --benches "$(calib_bench "$DOM")" --limit "$LIM" --n 1 \
+  --save-tokens --tp "$NGPU" --tag "calib_$OUT" --out-dir "$WORK/calib/$OUT"

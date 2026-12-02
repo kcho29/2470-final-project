@@ -1,134 +1,130 @@
-# Domain-Aware MoE Compression (CS2470 final project)
+# Domain-Aware MoE Compression (CS2470 Final Project)
 
-**Phase 1** reproduces *Domain-Specific Pruning of Large MoE Models with Few-shot Demonstrations*
-(EASY-EP, [arXiv 2504.06792](https://arxiv.org/abs/2504.06792)) on Qwen3-30B-A3B
-(48 MoE layers × 128 routed experts, top-8, no shared experts). The paper used DeepSeek-R1/V3 and released no code.
-**Phase 2** (in progress) asks whether a domain-pruned expert subset is a good *self-speculative drafter* for the
-full model, and whether cheap per-token divergence predicts downstream accuracy (`easyep/divergence.py`).
+> **New to the repo (teammate or AI agent)?**
+> Start with the visual overview below, then read:
+> - **[`docs/VISUAL_GUIDE.md`](docs/VISUAL_GUIDE.md)** — full story from scratch with every figure, negative result, slide-deck asset, and ways to jump in.
+> - **[`docs/AGENT_PLAYBOOK.md`](docs/AGENT_PLAYBOOK.md)** — copy-paste prompts & recipes if you're using Claude Code, Cursor, Codex, or Antigravity.
+> - **[`AGENTS.md`](AGENTS.md)** & **[`CLAUDE.md`](CLAUDE.md)** — engineering invariants, Oscar cluster gotchas, and live job status.
+> - **[`runs/FINDINGS.md`](runs/FINDINGS.md)** — chronological lab notebook with exact paired bootstrap $p$-values.
 
-> New here (human or AI agent)? Read this file, then [`AGENTS.md`](AGENTS.md) for conventions and gotchas.
+---
 
-## Repo layout
+## Project Summary (in 60 seconds)
 
-```
-src/easyep/     the Python package (all entry points are `python -m easyep.<module>`)
-slurm/          Oscar (Brown HPC) job scripts + partition-aware submit wrapper
-tests/          CPU-only correctness test on a tiny random Qwen3-MoE
-figs/           all generated figures (PNG + PDF) and results.csv / divergence.csv  ← start here for results
-runs/           small summaries pulled back from Oscar (eval/<tag>/<bench>.summary.json, div/*.summary.json).
-                Heavy files (*.npz scores, *.jsonl generations, checkpoints) are gitignored; they live on Oscar.
-```
+In sparse Mixture-of-Experts (MoE) LLMs, **>95% of weights live in routed experts** (e.g., 58.0 / 61.1 GB on Qwen3-30B-A3B; ~450 / 470 GB on Qwen3-235B-A22B). What started as a from-scratch reproduction of **EASY-EP** ([arXiv 2504.06792](https://arxiv.org/abs/2504.06792), no public code) evolved into a 3-stage **Domain-Aware MoE Compression Pipeline** evaluated across **34× model scale** (**OLMoE-1B-7B**, **Qwen3-30B-A3B**, **Qwen3-235B-A22B**) and **3 domains** (Math, Science, Medical):
 
-## Pipeline
-
-```
-calibration problems ──vLLM──▶ model's own responses ──HF fwd + hooks──▶ importance stats ──▶ top-M per layer ──▶ pruned ckpt ──vLLM──▶ eval
-   (25 per domain)        easyep.generate             easyep.score          [n_demo, L, N]     easyep.select     easyep.prune     easyep.generate
+```mermaid
+flowchart LR
+    C["25 Domain Demos<br/>(no eval leakage)"] --> S1["Stage 1: EASY-EP<br/>Expert Pruning<br/>(g · ||e|| · (1 - cos))"]
+    S1 --> S2["Stage 2: Domain GPTQ<br/>3-bit / 4-bit Experts<br/>(routed Hessians Σ g²xxᵀ)"]
+    S2 --> S3["Stage 3: Router Healing<br/>200 steps · ~3% ΔW<br/>(KL or teacher-free CE)"]
+    S3 --> E["7x Smaller Model<br/>(61.1 GB -> 8.8 GB)<br/>~95-100% Accuracy Retained"]
 ```
 
-| module | what |
+### Four Core Discoveries
+
+1. **7× compression on Qwen3-30B-A3B (61.1 GB → 8.8 GB) via pruning + domain GPTQ + router healing:** Retains **64.6%** vs 67.6% on competition Math (AIME24/25 + HMMT25; **+4.9 pts**, $p=0.003$ over same-size RTN) and **63.4%** vs 63.3% on Science (GPQA-D; **+3.8 pts**, $p=0.010$). Replicates on **OLMoE-1B-7B**: **13.84 GB → 2.85 GB** (4.9× smaller) at **61.4%** vs 66.2% GSM8K (**+8.9 pts** over RTN).
+2. **Pruning collapse is mostly a *routing* failure — until capacity breaks:** Retraining *only* the router (4.7M params, 20 demos, ~20 min) closes ~95% of EASY-EP's headline gap over Gating (**3.5% → 61.4%**) and Frequency (**3.5% → 62.5%**) at 50% pruning on Qwen3-30B, and rescues `EASY-EP k=48` (**35.7% → 63.3%**). Even **teacher-free CE** recovers 92–97% of the gain. Mechanistically, it is a surgical **~3% router weight update** that eliminates 32K-token looping (3–4× shorter outputs).
+3. **Scaling to Qwen3-235B-A22B (470 GB → 185 GB, 62.5% pruned):** At $K^*=48$, `EASY-EP + Router Heal` reaches **71.1%** (within **2.2 pts** of 470 GB full 73.3%, AIME24 81.7%, AIME25 78.3%), whereas **all 4 naive controls** (`gating`, `gating+KL`, `gating+CE`, `frequency+KL`) remain at **0.0%** — showing that at aggressive pruning ratios, EASY-EP's expert selection prevents *irrecoverable capacity loss*.
+4. **Universal Post-Heal KL Law across all 3 models ($n=62$ healed runs):** Post-heal validation KL to the full model cleanly separates **Healthy recovery** ($\text{KL} \le 0.07$), **Degraded edge** ($0.07\text{–}0.15$), and **Irrecoverable capacity cliff** ($\text{KL} \ge 0.15$) across OLMoE-7B, Qwen3-30B, and Qwen3-235B.
+
+---
+
+## Headline Results Across All 3 Models
+
+| Model | Config | Size (GB) | Compression | Primary Benchmark(s) | Full Baseline |
+|---|---|---:|---:|---|---|
+| **OLMoE-1B-7B** (64 exp) | `k48 + 4b GPTQ + Heal` | **3.46** | **4.0×** | **63.1%** GSM8K · **20.0%** MATH-500 | 66.2% / 23.2% (13.8 GB) |
+| **OLMoE-1B-7B** (64 exp) | `k48 + 3b GPTQ + Heal` | **2.85** | **4.9×** | **61.4%** GSM8K · **18.0%** MATH-500 | 66.2% / 23.2% (13.8 GB) |
+| **Qwen3-30B-A3B** (128 exp) | `math k64 + 3b GPTQ + Heal` | **8.8** | **7.0×** | **64.6%** M3 · **95.6%** MATH-500 · **93.6%** GSM8K | 67.6% / 97.0% / 96.5% (61.1 GB) |
+| **Qwen3-30B-A3B** (128 exp) | `science k64 + 3b GPTQ + Heal` | **8.8** | **7.0×** | **63.4%** GPQA-Diamond | 63.3% (61.1 GB) |
+| **Qwen3-30B-A3B** (128 exp) | `medical k64 + errn` (mixed-bit) | **8.8** | **7.0×** | **84.6%** MedQA-USMLE | 86.6% (61.1 GB) |
+| **Qwen3-235B-A22B** (128 exp) | `math k48 + Heal` (62.5% pruned) | **~185** | **2.5×** | **71.1%** M3 (81.7 / 78.3 / 53.3) | 73.3% (470 GB) |
+
+*M3 = mean pass@1 across AIME 2024, AIME 2025, and HMMT Feb 2025. See [`docs/VISUAL_GUIDE.md`](docs/VISUAL_GUIDE.md) and [`runs/FINDINGS.md`](runs/FINDINGS.md) for all 150+ configs and paired significance tests.*
+
+---
+
+## Visual Highlights
+
+### 1. Accuracy-vs-Memory Pareto Frontier on Qwen3-30B-A3B (61.1 GB → 7.4 GB)
+Below ~15 GB, **EASY-EP + Domain 3-bit GPTQ + Router Healing** beats pruning-only, quantization-only, and EASY-EP + RTN across Math and Science.
+
+![Accuracy vs Memory Frontier on Qwen3-30B-A3B](figs/frontier.png)
+
+### 2. Selection vs. Routing (H-sel) on Qwen3-30B-A3B
+Retraining only the router eliminates looping and closes ~95% of EASY-EP's gap over Gating & Frequency at `k=64`, while Random stays at `0.0%` and `k=32` reveals true capacity loss.
+
+![Router Healing closes the selection gap at k64](figs/healsel_math.png)
+
+### 3. Edge-Scale 2D Grid on OLMoE-1B-7B (13.8 GB → 1.9 GB)
+Full 62-config `(experts kept k × bit-width)` sweep: on 64-expert MoEs, gentle pruning (`k=48`) + 3–4 bit Domain GPTQ + Heal dominates aggressive pruning (`k=32`).
+
+![OLMoE 2D Frontier and Heatmap](figs/olmoe_2d_frontier.png)
+
+### 4. 8× Scaling to Qwen3-235B-A22B & Universal Post-Heal KL Law
+At 62.5% pruning on 235B (`K*=48`), EASY-EP + Heal retains 97% of full accuracy while all naive criteria collapse irreversibly (`0.0%`). Across all **62 healed runs** and **3 architectures**, `val_kl_after` cleanly predicts recovery vs. capacity cliff.
+
+![Qwen3-235B Scaling and Universal KL Threshold Law](figs/scaling_q235_and_law.png)
+
+> Want the full visual walkthrough + presentation deck PNGs/PDF? See **[`docs/VISUAL_GUIDE.md`](docs/VISUAL_GUIDE.md)** and **[`figs/slides/`](figs/slides/)**.
+
+---
+
+## Repo Layout
+
+```text
+docs/           Visual onboarding guide (VISUAL_GUIDE.md) + AI agent playbook (AGENT_PLAYBOOK.md)
+src/easyep/     Python package (every module is a CLI: `python -m easyep.<module> --help`)
+slurm/          Oscar (Brown HPC) job scripts, partition-aware submit.sh, q235 & olmoe suites
+tests/          CPU-only unit tests on tiny Qwen3-MoE & OLMoE models (~3s, 39 tests)
+figs/           Publication figures (PNG + PDF), CSVs, and figs/slides/ deck PDF + PNGs
+runs/           Committed eval summaries & heal/quant metadata (eval/, olmoe/, q235/, div/, speed/)
+                Heavy files (*.npz, *.jsonl, checkpoints) are gitignored and live on Oscar.
+```
+
+### Package Modules (`src/easyep/`)
+
+| Module | Purpose |
 |---|---|
-| `easyep/data.py` | benchmark loaders + calibration/eval splits |
-| `easyep/generate.py` | vLLM generation (calibration demos with token ids; eval with grading) |
-| `easyep/score.py` | patched MoE forward recording freq, Σg, Σg‖e‖, Σg·s, Σg‖e‖s (+ normed-h variants), per demo |
-| `easyep/select.py` | methods → per-layer keep sets; mixed-domain Eq. 4 |
-| `easyep/prune.py` | safetensors surgery → real smaller checkpoint (`num_experts=M`) |
-| `easyep/grade.py` | boxed-answer math grading (math-verify) + MCQ letter extraction |
-| `easyep/regrade.py` | recovery: grade a saved raw generation file when a job died during grading |
-| `easyep/divergence.py` | phase 2: teacher-forced per-token TV/KL/top-1 of pruned / reduced-top-k configs vs the full model |
-| `easyep/div_analysis.py` | phase 2: divergence ↔ accuracy correlation and expected self-speculative speedup |
-| `easyep/viz.py` | all figures |
+| `data.py` | Benchmark loaders & leakage-free calibration/eval splits (`aime23`, `gpqa_main_nodiamond`, `medqa_train`, `gsm8k_train`) |
+| `generate.py` | vLLM inference for calibration (with token IDs) and evaluation with grading |
+| `score.py` | Patched MoE forward recording `freq`, `Σg`, `Σg‖e‖`, `Σg·s`, `Σg‖e‖s` per demo |
+| `select.py` | Per-layer expert selection (`easyep`, `gating`, `frequency`, `random`, ablations, mixed-domain Eq. 4) |
+| `prune.py` | Safetensors surgery → real smaller checkpoint (`num_experts=M`, routers in dedicated shard) |
+| `quant.py` | Asymmetric g128 RTN fake-quant (uniform or per-expert bit map) + exact analytic model size |
+| `gptq.py` | Domain-calibrated sequential layer-wise GPTQ on routed experts (weighted Hessians $\sum g^2 x x^\top$) |
+| `heal.py` | Router (or LoRA) healing via cached-teacher KL or teacher-free CE (`--loss ce`) + `router_diag` |
+| `merge.py` | Expert alignment & usage-weighted merging (negative result: −28 pts vs dropping) |
+| `snr.py` / `alloc.py` | Per-expert quantization sensitivity + Lagrangian mixed-precision bit allocation |
+| `divergence.py` / `div_analysis.py` | Phase 2: teacher-forced per-token TV/KL vs full model & self-speculative speedup |
+| `paired.py` / `predict.py` | Problem-level paired bootstrap $p$-values & a-priori damage predictor |
+| `bench_speed.py` | Controlled same-GPU vLLM throughput benchmark (`runs/speed/`) |
+| `viz.py` / `viz_cross.py` / `viz_slides.py` | Rebuild all paper figures, cross-model charts, and slide deck PDF/PNGs |
 
-`tests/test_tiny.py` checks on a random tiny Qwen3-MoE that the patched forward is bit-exact and that the
-pruned checkpoint equals the original with dropped experts' router logits masked to −∞.
+---
 
-## Results so far (pass@1 %, from `figs/results.csv`)
+## Quickstart (Local Laptop, CPU Only)
 
-Methods: `easyep` = Eq. 3 (g·‖e‖·s), `gating` = Σg, `frequency` = routing counts, `random`;
-ablations `gnorm` (w/o token sim), `gs` (w/o norm), `easyep_in` (s on normed MoE input). `mix` = Eq. 4 over math+science+medical.
-
-| config (calib domain / method / experts kept) | aime24 | aime25 | hmmt25 | gpqa_diamond | medqa_test |
-|---|---|---|---|---|---|
-| full (128) | 84.2 | 69.2 | 49.6 | 63.3 | 86.6 |
-| math / easyep / 96 | 81.2 | 72.5 | 49.6 |  |  |
-| math / easyep / 80 | 78.8 | 68.8 | 50.4 |  |  |
-| math / easyep / 64 | 77.1 | 63.3 | 46.2 |  |  |
-| math / easyep / 48 | 44.2 | 45.0 | 17.9 |  |  |
-| math / easyep / 32 | 2.5 | 1.7 | 0.4 |  |  |
-| math / easyep_in / 64 | 80.0 | 66.7 | 50.8 |  |  |
-| math / easyep_in / 32 | 1.7 | 2.9 | 0.4 |  |  |
-| math / gnorm / 64 | 55.8 | 39.6 | 30.4 |  |  |
-| math / gnorm / 32 | 16.7 | 10.8 | 8.8 |  |  |
-| math / gs / 64 | 2.9 | 0.4 | 0.4 |  |  |
-| math / gating / 96 | 81.7 | 70.4 | 47.1 |  |  |
-| math / gating / 80 | 10.4 | 10.8 | 1.2 |  |  |
-| math / gating / 64 | 7.9 | 1.2 | 1.2 |  |  |
-| math / gating / 48 | 3.3 | 1.2 | 0.0 |  |  |
-| math / frequency / 64 | 5.8 | 2.5 | 2.1 |  |  |
-| math / random / 64 | 0.0 | 0.0 | 0.0 |  |  |
-| science / easyep / 64 |  |  |  | 63.0 |  |
-| science / gating / 64 |  |  |  | 58.0 |  |
-| science / frequency / 64 |  |  |  | 55.9 |  |
-| science / random / 64 |  |  |  | 0.0 |  |
-| medical / easyep / 64 |  |  |  |  | 84.7 |
-| medical / gating / 64 |  |  |  |  | 84.1 |
-| medical / frequency / 64 |  |  |  |  | 82.1 |
-| medical / random / 64 |  |  |  |  | 0.2 |
-| mix / easyep / 64 | 70.8 | 59.6 | 40.8 | 62.5 | 83.7 |
-| mix / gating / 64 | 46.2 | 36.2 | 19.2 | 52.8 | 77.5 |
-| mix / frequency / 64 | 37.5 | 36.7 | 20.0 | 55.3 | 80.2 |
-
-All 32-expert configs (any method except `gnorm`) collapse to ≈0 on every domain; see `figs/results.csv` for the
-full table including mean tokens and truncation rate (collapsed configs hit the 32K limit on ~100% of samples).
-
-## Splits (paper Table 8, adapted)
-
-| domain | calibration (25 sampled, seed 0) | evaluation |
-|---|---|---|
-| math | AIME 2023 | AIME 2024, AIME 2025, HMMT Feb 2025 |
-| science | GPQA-Main **minus Diamond** | GPQA-Diamond |
-| medical | MedQA-USMLE train | MedQA-USMLE test (1273) |
-| code | LiveCodeBench release_v3 additions | *phase 2 (needs execution harness)* |
-
-Finance (FinanceIQ, Chinese) and Agent (AgentBench-OS, docker) are omitted.
-
-## Choices where the paper is silent
-
-* **Router after pruning**: rows of the router are removed, top-k stays 8, softmax + top-k renorm over survivors
-  (≡ masking dropped logits to −∞ for Qwen3).
-* **h in Eq. 8**: default = residual stream entering the MoE sub-block, `s = 1 − cos(h, h + MoE(h))`.
-  The normed-input variant is also recorded (`easyep_in`) and evaluated as an ablation.
-* **g**: the gate value used in the forward (top-k renormalised softmax).
-* **Tokens scored**: prompt + model response (Inp+Out, the paper's best), truncated at 32K.
-* **Calibration GPQA**: Diamond ⊂ Main, so we drop Diamond from calibration to keep eval clean.
-* **Sampling**: T=0.6, top-p 0.95, top-k 20, 32K context; LCB T=0.2. Runs: math 8 (paper 32), GPQA 4 (paper 5), MedQA 1.
-
-## Local setup (laptop, CPU)
+No GPU is needed to inspect results, run paired statistics, rebuild figures, or run unit tests:
 
 ```bash
-uv sync                        # Python 3.11 env with transformers<5 (scoring/pruning/viz)
-uv run pytest tests/           # tiny-model correctness checks, no GPU needed
+uv sync                                                      # Python 3.11 env (transformers<5)
+uv run pytest tests/                                         # 39 CPU-only correctness tests (~3s)
+uv run python -m easyep.viz results --runs runs/eval --out figs/
+uv run python -m easyep.viz_cross --out figs/
+uv run python -m easyep.viz_slides --out figs/slides
 ```
 
-## Running on Oscar
+## Running Experiments on Oscar (Brown HPC)
 
-The scripts assume the repo is checked out at `~/easyep` on Oscar and write everything to
-`/oscar/scratch/$USER/easyep` (`slurm/common.sh`; override with `PROJ=` / `WORK=` / `HF_HOME=`).
+Scripts assume the repo is at `~/easyep` on Oscar and write heavy artifacts to `/oscar/scratch/$USER/easyep` (`slurm/common.sh`; override with `WORK=` / `HF_HOME=`):
 
 ```bash
 git clone https://github.com/kcho29/2470-final-project.git ~/easyep && cd ~/easyep
-bash slurm/setup_env.sh                   # once, login node: builds .venv (HF) and .venv-vllm (vLLM 0.32 cu129)
-sbatch slurm/download.sbatch              # model + datasets into /oscar/scratch/$USER/hf
-bash slurm/run_all.sh calib               # 25-shot calibration generation + scoring per domain
-bash slurm/run_all.sh full                # unpruned baseline
-bash slurm/run_all.sh main math           # {easyep,gating,frequency,random} x {64,32} experts
-bash slurm/run_all.sh mix ; bash slurm/run_all.sh ablate math
-sbatch slurm/divergence.sbatch aime24     # phase 2: per-token divergence vs full model
+bash slurm/setup_env.sh                                      # builds .venv (HF) & .venv-vllm (vLLM 0.32)
+sbatch slurm/download.sbatch                                 # downloads Qwen3-30B-A3B + datasets
+FORCE=condo slurm/submit.sh slurm/eval.sbatch math easyep 64 aime24 aime25 hmmt25
 ```
 
-`slurm/submit.sh` picks the partition: the Carney condo (1 big GPU) only when it is nearly empty, otherwise
-`gpu-scavenger` (big GPUs, preemptible, jobs requeue). `FORCE=gpu` uses the regular `gpu` partition (2 × 48 GB, TP=2).
-
-Figures: `python -m easyep.viz scores --scores math=…/math.npz science=… medical=… --out figs/`,
-`python -m easyep.viz results --runs /oscar/scratch/$USER/easyep/eval --out figs/`, and
-`python -m easyep.div_analysis --div runs/div --runs runs/eval --out figs/`.
+See [`AGENTS.md`](AGENTS.md) and [`docs/AGENT_PLAYBOOK.md`](docs/AGENT_PLAYBOOK.md) for Oscar gotchas, two-venv separation, and how to run `GPTQ=`, `HEAL=`, `olmoe_all.sbatch`, and `q235_all.sbatch`.

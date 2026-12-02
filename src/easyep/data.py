@@ -79,6 +79,22 @@ def hmmt_feb_2025():
     return [_math(f"hmmt25-{r['problem_idx']}", "math", r["problem"], r["answer"]) for r in ds]
 
 
+def math500():
+    from datasets import load_dataset
+
+    ds = load_dataset("HuggingFaceH4/MATH-500", split="test")
+    return [_math(f"math500-{r['unique_id']}", "math", r["problem"], r["answer"]) for r in ds]
+
+
+def gsm8k(split: str = "test"):
+    from datasets import load_dataset
+
+    ds = load_dataset("openai/gsm8k", "main", split=split)
+    prefix = "gsm8k" if split == "test" else f"gsm8k-{split}"
+    return [_math(f"{prefix}-{i}", "math", r["question"], r["answer"].split("####")[-1].strip().replace(",", ""))
+            for i, r in enumerate(ds)]
+
+
 # ----------------------------------------------------------------------------- science
 
 def _gpqa_rows(config: str):
@@ -145,6 +161,7 @@ def livecodebench(files: list[str]):
 BENCHMARKS = {
     # calibration sources
     "aime23": lambda: aime(2023),
+    "gsm8k_train": lambda: gsm8k("train"),
     "gpqa_main_nodiamond": gpqa_main_minus_diamond,
     "medqa_train": lambda: medqa("train"),
     "lcb_v3": lambda: livecodebench(["test3.jsonl"]),  # problems added in release_v3
@@ -154,10 +171,13 @@ BENCHMARKS = {
     "hmmt25": hmmt_feb_2025,
     "gpqa_diamond": gpqa_diamond,
     "medqa_test": lambda: medqa("test"),
+    # broader math suite (phase 3): larger distribution shift from AIME-2023 calibration
+    "math500": math500,
+    "gsm8k": gsm8k,
 }
 
 CALIBRATION = {"math": "aime23", "science": "gpqa_main_nodiamond", "medical": "medqa_train", "code": "lcb_v3"}
-EVALUATION = {"math": ["aime24", "aime25", "hmmt25"], "science": ["gpqa_diamond"], "medical": ["medqa_test"]}
+EVALUATION = {"math": ["aime24", "aime25", "hmmt25"], "math_broad": ["math500", "gsm8k"], "science": ["gpqa_diamond"], "medical": ["medqa_test"]}
 
 
 def load(name: str, n: int | None = None, seed: int = 0):
