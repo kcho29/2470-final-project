@@ -156,6 +156,60 @@ def livecodebench(files: list[str]):
     return out
 
 
+def humaneval():
+    """OpenAI HumanEval (164 Python function synthesis problems, test split)."""
+    from datasets import load_dataset
+
+    ds = load_dataset("openai/openai_humaneval", split="test")
+    out = []
+    for r in ds:
+        prompt = (
+            "Complete the following Python function so that it passes all tests. "
+            "Put your complete Python solution (including the function signature and any needed imports) "
+            "inside a single ```python ... ``` code block.\n\n"
+            f"```python\n{r['prompt'].rstrip()}\n```"
+        )
+        out.append({
+            "id": r["task_id"].replace("/", "-"),
+            "domain": "code",
+            "kind": "code",
+            "prompt": prompt,
+            "answer": "",
+            "entry_point": r["entry_point"],
+            "code_prompt": r["prompt"],
+            "test": r["test"],
+        })
+    return out
+
+
+def mbpp(split: str = "test"):
+    """MBPP sanitized (257 test / 120 train Python tasks with unit assertions)."""
+    from datasets import load_dataset
+
+    ds = load_dataset("google-research-datasets/mbpp", "sanitized", split=split)
+    prefix = "mbpp" if split == "test" else f"mbpp-{split}"
+    out = []
+    for r in ds:
+        ex_test = r["test_list"][0] if r["test_list"] else ""
+        prompt = (
+            "Write a Python function to solve the following task. "
+            "Put your complete Python solution (including any needed imports) "
+            "inside a single ```python ... ``` code block.\n\n"
+            f"Task: {r['prompt'].strip()}\n\n"
+            f"Your code must pass tests such as:\n```python\n{ex_test}\n```"
+        )
+        out.append({
+            "id": f"{prefix}-{r['task_id']}",
+            "domain": "code",
+            "kind": "code",
+            "prompt": prompt,
+            "answer": "",
+            "test_imports": list(r.get("test_imports") or []),
+            "test_list": list(r["test_list"]),
+        })
+    return out
+
+
 # ----------------------------------------------------------------------------- registry
 
 BENCHMARKS = {
@@ -165,19 +219,28 @@ BENCHMARKS = {
     "gpqa_main_nodiamond": gpqa_main_minus_diamond,
     "medqa_train": lambda: medqa("train"),
     "lcb_v3": lambda: livecodebench(["test3.jsonl"]),  # problems added in release_v3
+    "mbpp_train": lambda: mbpp("train"),
     # evaluation
     "aime24": lambda: aime(2024),
     "aime25": lambda: aime(2025),
     "hmmt25": hmmt_feb_2025,
     "gpqa_diamond": gpqa_diamond,
     "medqa_test": lambda: medqa("test"),
+    "humaneval": humaneval,
+    "mbpp": lambda: mbpp("test"),
     # broader math suite (phase 3): larger distribution shift from AIME-2023 calibration
     "math500": math500,
     "gsm8k": gsm8k,
 }
 
 CALIBRATION = {"math": "aime23", "science": "gpqa_main_nodiamond", "medical": "medqa_train", "code": "lcb_v3"}
-EVALUATION = {"math": ["aime24", "aime25", "hmmt25"], "math_broad": ["math500", "gsm8k"], "science": ["gpqa_diamond"], "medical": ["medqa_test"]}
+EVALUATION = {
+    "math": ["aime24", "aime25", "hmmt25"],
+    "math_broad": ["math500", "gsm8k"],
+    "science": ["gpqa_diamond"],
+    "medical": ["medqa_test"],
+    "code": ["humaneval", "mbpp"],
+}
 
 
 def load(name: str, n: int | None = None, seed: int = 0):

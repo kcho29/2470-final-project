@@ -18,7 +18,12 @@ import numpy as np
 from . import data
 from .grade import grade
 
-DEFAULT_N = {"aime24": 8, "aime25": 8, "hmmt25": 8, "gpqa_diamond": 4, "medqa_test": 1, "math500": 1, "gsm8k": 1}
+DEFAULT_N = {
+    "aime24": 8, "aime25": 8, "hmmt25": 8,
+    "gpqa_diamond": 4, "medqa_test": 1,
+    "math500": 1, "gsm8k": 1,
+    "humaneval": 1, "mbpp": 1,
+}
 
 
 def _safe_grade(item, text):
@@ -53,12 +58,16 @@ def main():
 
     from vllm import LLM, SamplingParams
 
+    attn_backend = os.environ.get("EASYEP_ATTN", "TRITON_ATTN")
+    quant_method = os.environ.get("EASYEP_QUANT", "")
     llm_kwargs = dict(model=args.model, tensor_parallel_size=args.tp, max_model_len=args.max_model_len,
                       gpu_memory_utilization=args.gpu_mem, enable_prefix_caching=True, seed=args.seed,
                       trust_remote_code=False,
+                      **({"quantization": quant_method} if quant_method else {}),
                       **({"max_num_seqs": args.max_num_seqs} if args.max_num_seqs else {}),
-                      # FlashInfer needs nvcc+ninja to JIT on Blackwell (absent on Oscar); Triton works everywhere.
-                      attention_config={"backend": os.environ.get("EASYEP_ATTN", "TRITON_ATTN")})
+                      # FlashInfer needs nvcc+ninja to JIT on Blackwell (absent on Oscar); Triton works everywhere
+                      # except MLA models (DeepSeek-V2/V3, Moonlight), which use EASYEP_ATTN=auto.
+                      **({"attention_config": {"backend": attn_backend}} if attn_backend and attn_backend != "auto" else {}))
     # Scavenger GPUs intermittently fail cuInit inside vLLM's (spawned) EngineCore even after a clean
     # pre-check; the failure is transient, so retry engine construction a few times.
     for attempt in range(1, 4):

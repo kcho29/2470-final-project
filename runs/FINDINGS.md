@@ -1047,3 +1047,150 @@ Edge-scale cross-architecture study (16 layers, 64 experts/layer, top-8 = 12.5% 
 ### 3. Qwen3-30B-A3B controls resubmitted
 - Yesterday's two scavenger controls timed out (`9790347` `e-math-k64-heal-off` at 85% / 4h; `9790345` `e-mix-k64-broad` at 49% / 3h).
 - Resubmitted on `gpu-he` condo with generous limits: **`9959935`** (`e-math-k64-heal-off`, 6h) and **`9959936`** (`e-mix-k64-broad`, 8h).
+
+---
+
+## Update (2026-12-03): 6 MoE Architectures / 5 Labs, Coding Domain, Exact Scale-QAT & Rigor Audit
+
+All completed summaries across **6 MoE architectures / 5 labs / 4 domains** are now synced locally (**692 benchmark summaries**, **130 healed runs**).
+
+### 1. Exact Bit-Budget-Preserving Scale-QAT (`heal.py --train scales`) — OLMoE & Healthy-vs-Degraded Regime Audit
+Freezing exact $b$-bit integer codes $(Q - z)$ and optimizing only the per-group `fp16` scales in log-multiplier space $s = s_0 \exp(\text{clamp}(\delta, -2, 2))$ via fp16 STE (0 extra storage bytes) delivers large rescues in **degraded regimes** (where router-only healing leaves significant accuracy loss), while **regressing slightly (typically −1.2 to −3.6 pts, n.s. on GSM8K)** in already-healthy regimes where router-only healing is saturated:
+
+| Config (`OLMoE-1B-7B`) | Size (GB) | GSM8K | MATH-500 | `val_kl_after` | Key Comparison |
+|---|---:|---:|---:|---:|---|
+| `full` | 13.84 | 66.2 | 23.2 | — | Baseline |
+| `math_easyep_k48_g3 + heal` (router-only) | 2.85 | **61.4** | 18.0 | 0.047 | Already healthy (+8.9 vs RTN, $p<0.0001$) |
+| `math_easyep_k48_g3 + Scale-QAT` | 2.85 | 60.0 | 18.4 | 0.049 | −1.4 GSM8K vs router-only ($p=0.32$, n.s.) |
+| `math_easyep_k40_g3 + heal` (router-only) | 2.54 | 52.2 | 16.2 | 0.093 | Degraded regime |
+| **`math_easyep_k40_2stage-g3 + Scale-QAT`** | **2.54** | **58.3** | **17.4** | **0.069** | **+6.1 pts** vs router-only ($p=0.0001$); matches 8.98 GB bf16 `k40+heal` (57.5%) |
+| `math_easyep_k32_g3 + heal` (router-only) | 2.22 | 34.6 | 8.6 | 0.289 | Degraded regime |
+| **`math_easyep_k32_g3 + Scale-QAT`** | **2.22** | **49.3** | **11.8** | **0.129** | **+14.6 pts** vs router-only ($p<0.0001$); beats 7.36 GB bf16 `k32+heal` (45.9%) |
+| `math_easyep_k48_gmix25 + Scale-QAT` | 2.58 | 56.0 | 15.8 | 0.064 | Mixed 2/3-bit |
+| `math_easyep_k48_2stage-g2 + Scale-QAT` | 2.25 | 39.2 | 7.0 | 0.132 | 2-bit pruned |
+| `math_easyep_k40_g2 + Scale-QAT` | 2.03 | 35.1 | 4.6 | 0.167 | 6.8× smaller |
+
+**Scale-QAT Healthy-vs-Degraded Summary (all 7 matched router-only vs. Scale-QAT pairs):**
+
+| Regime | Model & Config | Metric | Router-only | + Scale-QAT | Δ (pts) | `val_kl_after` | Verdict |
+|---|---|---|---:|---:|---:|---:|---|
+| **Degraded** | `OLMoE k32_g3` (2.22 GB) | GSM8K | 34.6 | **49.3** | **+14.6** | `0.289 → 0.129` | Rescue ($p<0.0001$) |
+| **Degraded** | `OLMoE k40_2stage-g3` (2.54 GB) | GSM8K | 52.2 | **58.3** | **+6.1** | `0.093 → 0.069` | Rescue ($p=0.0001$) |
+| **Degraded** | `DSV2-Lite k32_g3` (5.17 GB) | GSM8K | 37.9 | **53.5** | **+15.6** | `0.239 → 0.095` | Rescue ($p<0.0001$) |
+| **Healthy** | `Qwen3-30B k48_g3` (7.36 GB) | 3-Math M3 | **61.4** | 57.8 | −3.6 | `0.060 → 0.055` | Regresses (lower val KL, worse test) |
+| **Healthy** | `OLMoE k48_g3` (2.85 GB) | GSM8K | **61.4** | 60.0 | −1.4 | `0.047 → 0.049` | Slight regression ($p=0.32$, n.s.) |
+| **Healthy** | `Mixtral k6_g3` (16.52 GB) | GSM8K | **74.1** | 72.9 | −1.2 | `0.032 → 0.033` | Slight regression ($p=0.37$, n.s.) |
+| **Healthy** | `Moonlight k32_g3` (5.67 GB) | GSM8K | **79.2** | 77.8 | −1.4 | `0.026 → 0.023` | Slight regression ($p=0.26$, n.s.) |
+
+- **2-bit vs. 3-bit frontier note:** On Qwen3-30B, 2-bit `math_easyep_k64_g2 + Scale-QAT` (`6.96 GB`, `40.0%` M3, **37.5% AIME24 truncation**) is strongly outperformed at nearly the same footprint by 3-bit `math_easyep_k48_g3 + heal` (`7.36 GB`, **`61.4%`** M3). Across architectures, 3-bit pruning + healing dominates 2-bit at matched memory.
+
+### 2. Qwen3-30B-A3B: Coding Domain, OOD Coding Cliff, Scale-QAT & Controls (`runs/eval/`)
+- **Pending controls landed:**
+  - `math_easyep_k64_heal-router-200` off-domain: GPQA-D **50.6%** (+1.7 over unhealed 48.9%), MedQA **24.7%** (+4.3 over unhealed 20.4%) — math router healing *improves* off-domain!
+  - `mix_easyep_k64` broader math: **93.6% GSM8K / 90.8% MATH-500**.
+- **2-bit Scale-QAT (`6.96 GB`, 8.8× smaller):** `math_easyep_k64_g2 + Scale-QAT` reaches **40.0% M3** (AIME24 **43.3%** with 37.5% trunc, AIME25 **46.7%**, HMMT25 **30.0%**, `val_kl = 0.114`) — **+29.1 pts** on AIME24 over 10.8 GB `full_q2` RTN (14.2%), though still well behind 3-bit `k48_g3 + heal` (`7.36 GB`, `61.4%` M3).
+- **Coding (`humaneval` / `mbpp`, isolated `python -I` execution grader):**
+
+| Config (`Qwen3-30B-A3B`) | Size (GB) | HumanEval | MBPP | `val_kl_after` | Notes |
+|---|---:|---:|---:|---:|---|
+| `full` | 61.06 | **92.1** | **82.9** | — | Baseline |
+| `math_easyep_k64` (OOD Math) | 32.08 | 1.8 | 0.0 | — | Severe OOD Coding Cliff |
+| `mix_easyep_k64` (OOD Math+Sci+Med) | 32.08 | 0.6 | 0.0 | — | Severe OOD Coding Cliff |
+| `math_easyep_k64_g3 + heal` (OOD Math) | 8.80 | 0.6 | 0.0 | 0.034 | Writes math prose instead of Python `return` |
+| `code_easyep_k64` (`lcb_v3`-calibrated) | 32.08 | 88.4 | **83.3** | — | In-domain bf16 |
+| `code_easyep_k64_q3` (RTN) | 8.80 | 87.8 | 82.5 | — | — |
+| `code_easyep_k64_g3 + heal` | 8.80 | 87.8 | 76.7 | 0.061 | — |
+| **`code_easyep_k64_g3 + Scale-QAT`** | **8.80** | **92.1** | **78.2** | **0.052** | 7.0× smaller; within noise of full (HE $p=1.0$, MBPP −4.7, $p=0.12$ n.s.) |
+| `code_easyep_k48_g3 + Scale-QAT` | 7.36 | 78.0 | 66.5 | 0.103 | 8.3× smaller |
+| `code_gating_k64` | 32.08 | 68.9 | 20.2 | — | Naive gating degrades MBPP by −63 pts |
+
+### 3. Moonlight-16B-A3B (`runs/moonlight/`, Moonshot AI — DeepSeek-V3 arch: sigmoid + 2 shared + MLA)
+| Config | Size (GB) | GSM8K | MATH-500 | HumanEval | MBPP | `val_kl_after` |
+|---|---:|---:|---:|---:|---:|---:|
+| `full` | 31.85 | **83.8** | **67.8** | **74.4** | **65.4** | — |
+| `math_easyep_k48` / `+ heal` | 24.60 | 83.5 / 82.6 | **68.8** / **68.8** | — | — | — / 0.001 |
+| `math_easyep_k32` / `+ heal` | 17.35 | 80.1 / **84.0** | 60.8 / 59.4 | 34.1 (OOD) | 31.5 (OOD) | — / 0.018 |
+| `math_gating_k32` / `+ KL` / `+ CE` | 17.35 | 81.1 / 81.0 / 82.4 | 57.8 / 59.2 / 61.0 | — | — | 0.030 / 0.095 |
+| `math_random_k32 + heal` | 17.35 | 0.9 | 0.4 | — | — | 0.411 |
+| `full_q3` / **`full_g3 + heal`** | 9.18 / **8.51** | 74.0 / **83.3** | 55.2 / **58.8** | — | — | 0.009 |
+| `math_easyep_k48_q3` / **`k48_g3 + Scale-QAT`** | 7.54 / **7.09** | 74.1 / **82.0** | 54.6 / **57.4** | — / **51.2** (OOD) | — / **44.0** (OOD) | 0.010 |
+| `math_easyep_k32_q3` / **`k32_g3 + heal`** / `+ Scale-QAT` | 6.13 / **5.67** | 71.9 / **79.2** / 77.8 | 48.2 / **52.2** / 51.8 | — | — | 0.026 / 0.023 |
+| `code_easyep_k48` / **`k48_g3 + Scale-QAT`** | 24.60 / **7.09** | — | — | **75.6** / **65.9** | **62.6** / **61.5** | 0.014 |
+| **`code_easyep_k32_g3 + Scale-QAT`** | **5.67** | — | — | **66.5** | **58.8** | **0.029** |
+
+### 4. DeepSeek-V2-Lite-Chat (`runs/dsv2lite/`, DeepSeek — unnormalized softmax + 2 shared + MLA)
+Clean A/B vs Moonlight at identical 64-expert / 2-shared-expert scale:
+
+| Config | Size (GB) | GSM8K | MATH-500 | HumanEval | MBPP | `val_kl_after` |
+|---|---:|---:|---:|---:|---:|---:|
+| `full` | 31.34 | **69.6** | **25.8** | **55.5** | **43.6** | — |
+| `math_easyep_k48` / `+ heal` | 24.09 | 62.1 / 64.9 | 16.6 / 20.4 | — | — | 0.036 |
+| `math_easyep_k32` / `+ heal` | 16.84 | 19.9 / 43.1 | 5.4 / 9.4 | 4.3 (OOD) | 3.5 (OOD) | 0.195 |
+| `math_gating_k32` / `+ KL` / `+ CE` | 16.84 | 18.1 / 46.9 / 46.6 | 7.6 / 8.8 / 11.0 | — | — | 0.188 / 0.418 |
+| `math_random_k32 + heal` | 16.84 | 1.2 | 0.4 | — | — | 0.528 |
+| `math_easyep_k48_q3` / **`k48_g3 + heal`** | 7.03 / **6.58** | 44.7 / **61.5** | 11.2 / **16.4** | — / 18.9 (OOD) | — / 14.4 (OOD) | 0.052 |
+| `math_easyep_k32_q3` / `k32_g3 + heal` | 5.62 / 5.17 | 3.3 / 37.9 | 2.0 / 4.6 | — | — | 0.239 |
+| **`math_easyep_k32_g3 + Scale-QAT`** | **5.17** | **53.5** | **13.4** | — | — | **0.095** |
+| `code_easyep_k48_q3` / **`k48_g3 + heal`** / **`+ Scale-QAT`** | 7.03 / **6.58** | — | — | 25.6 / **42.1** / 39.6 | 23.3 / 33.1 / **37.0** | 0.078 / 0.079 |
+
+### 5. Mixtral-8x7B (`runs/mixtral/`, `Nous-Hermes-2-Mixtral-8x7B-DPO` — coarse 8 experts, top-2)
+| Config | Size (GB) | GSM8K | MATH-500 | `val_kl_after` |
+|---|---:|---:|---:|---:|
+| `full` | 94.12 | **78.1** | **38.2** | — |
+| `math_easyep_k6` / `+ heal` | 71.39 | 76.2 / 75.7 | 26.4 / 27.4 | 0.028 |
+| `math_easyep_k4` / `+ heal` | 48.66 | 62.5 / 65.3 | 14.2 / 15.0 | 0.068 |
+| `math_gating_k6` / `+ heal` & `k4` / `+ KL` / `+ CE` | 71.4 / 48.7 | **0.0–0.2** | **0.0** | **0.558–0.685** (Zone 3) |
+| `full_q3` / **`full_g3 + heal`** | **20.96** | 59.9 / **78.4** (+18.5 vs `q3`; +0.3 vs `full`, $p=0.84$ n.s.) | 27.2 / **30.8** | **0.005** |
+| `math_easyep_k6_q3` / **`k6_g3 + heal`** / `+ Scale-QAT` | **16.52** | 58.0 / **74.1** (+16.1 vs `q3`) / 72.9 | 18.2 / **22.0** / 21.8 | **0.032** / 0.033 |
+| **`math_easyep_k4_g3 + Scale-QAT`** | **12.09** (7.8×) | **61.9** | **14.8** | **0.059** |
+| `full_g2 + Scale-QAT` / `k6_g2 + Scale-QAT` | 15.28 / 12.26 | 57.8 / 57.2 | 6.4 / 6.6 | 0.053 / 0.061 |
+
+### 6. Qwen3-235B-A22B Stage 3B Medical Formatting Audit (`runs/q235/`)
+Auditing the raw `.jsonl` outputs on MedQA ($n=1,273$) reveals that the apparent `+31.4 pt` strict jump on `medical_easyep_k48` is predominantly a **formatting-drift repair** rather than a massive knowledge rescue:
+
+| Config (`Qwen3-235B-A22B`, MedQA $n=1,273$) | Strict Pass@1 | Lenient Pass@1 | Missing-`\` `boxed{X}` Count | `val_kl` |
+|---|---:|---:|---:|---:|
+| `full` (~470 GB) | **91.2%** | **91.2%** | `0` | — |
+| `medical_easyep_k48` (~185 GB, unhealed) | 59.0% | **87.5%** | **`401` / 1,273** | — |
+| **`medical_easyep_k48 + heal` (~185 GB)** | **90.4%** | **90.4%** | **`0`** | **`0.117 → 0.098`** |
+
+- Unhealed `medical_easyep_k48` reached the right clinical letter on **87.5%** of questions, but **401 of 1,273** responses emitted `boxed{X}` missing the leading backslash `\` (rejected by the strict `\boxed{}` grader).
+- Router-only healing eliminates **all 401 formatting errors** (`0` missing backslashes) and adds a genuine **`+2.9 pts` lenient clinical gain** (`87.5% → 90.4%`, within `0.8 pts` of `full`), consistent with its modest `val_kl` move (`0.117 → 0.098`).
+- Stage 3C (`math_easyep_k48_g3-math-160k + heal`, 3-bit Domain GPTQ + Heal on 235B) is currently running on Oscar (`10008528`).
+
+### 7. Complete Paired Bootstrap Significance Table ($n=10,000$ resamples, sign-flip two-sided $p$-values from raw `.jsonl`)
+
+| Model | Benchmark ($n$) | Baseline → Candidate | Acc (%) | Δ (pts) | 95% Bootstrap CI | Two-sided $p$ |
+|---|---|---|---:|---:|---:|---:|
+| **OLMoE-1B-7B** | GSM8K ($1,319$) | `k48_q3` → `k48_g3+heal` | 52.5 → 61.4 | **+8.9** | `[+5.8, +11.9]` | **`<0.0001`** |
+| **OLMoE-1B-7B** | GSM8K ($1,319$) | `k32_g3+heal` → `k32_g3+ScaleQAT` | 34.6 → 49.3 | **+14.6** | `[+11.7, +17.7]` | **`<0.0001`** |
+| **OLMoE-1B-7B** | GSM8K ($1,319$) | `k40_g3+heal` → `k40_2stage+ScaleQAT` | 52.2 → 58.3 | **+6.1** | `[+3.1, +9.2]` | **`0.0001`** |
+| **OLMoE-1B-7B** | GSM8K ($1,319$) | `k48_g3+heal` → `k48_g3+ScaleQAT` | 61.4 → 60.0 | −1.4 | `[−4.2, +1.4]` | `0.32` (n.s.) |
+| **DeepSeek-V2-Lite** | GSM8K ($1,319$) | `k48_q3` → `k48_g3+heal` | 44.7 → 61.5 | **+16.8** | `[+13.7, +19.9]` | **`<0.0001`** |
+| **DeepSeek-V2-Lite** | GSM8K ($1,319$) | `k32_g3+heal` → `k32_g3+ScaleQAT` | 37.9 → 53.5 | **+15.6** | `[+12.4, +18.7]` | **`<0.0001`** |
+| **DeepSeek-V2-Lite** | GSM8K ($1,319$) | `k32+heal (bf16)` → `k32_g3+ScaleQAT` | 43.1 → 53.5 | **+10.5** | `[+7.4, +13.5]` | **`<0.0001`** |
+| **DeepSeek-V2-Lite** | HumanEval ($164$) | OOD math → In-Domain code `k48_g3+heal` | 18.9 → 42.1 | **+23.2** | `[+15.2, +31.1]` | **`<0.0001`** |
+| **DeepSeek-V2-Lite** | MBPP ($257$) | OOD math → In-Domain code `k48_g3+SQ` | 11.7 → 37.0 | **+25.3** | `[+18.7, +31.5]` | **`<0.0001`** |
+| **Moonlight-16B** | GSM8K ($1,319$) | `full_q3` → `full_g3+heal` | 74.0 → 83.3 | **+9.3** | `[+6.9, +11.8]` | **`<0.0001`** |
+| **Moonlight-16B** | GSM8K ($1,319$) | `k48_q3` → `k48_g3+ScaleQAT` | 74.1 → 82.0 | **+7.9** | `[+5.5, +10.3]` | **`<0.0001`** |
+| **Moonlight-16B** | GSM8K ($1,319$) | `k32_q3` → `k32_g3+heal` | 71.9 → 79.2 | **+7.2** | `[+4.7, +9.8]` | **`<0.0001`** |
+| **Moonlight-16B** | GSM8K ($1,319$) | `k32_g3+heal` → `k32_g3+ScaleQAT` | 79.2 → 77.8 | −1.4 | `[−3.6, +0.9]` | `0.26` (n.s.) |
+| **Moonlight-16B** | HumanEval ($164$) | OOD math → In-Domain code `k48_g3+SQ` | 51.2 → 65.9 | **+14.6** | `[+6.1, +23.2]` | **`0.0017`** |
+| **Moonlight-16B** | MBPP ($257$) | OOD math → In-Domain code `k48_g3+SQ` | 44.0 → 61.5 | **+17.5** | `[+11.3, +24.1]` | **`<0.0001`** |
+| **Mixtral-8x7B** | GSM8K ($1,319$) | `full` → `full_g3+heal` | 78.1 → 78.4 | +0.3 | `[−2.0, +2.6]` | `0.84` (indistinguishable from full) |
+| **Mixtral-8x7B** | GSM8K ($1,319$) | `full_q3` → `full_g3+heal` | 59.9 → 78.4 | **+18.5** | `[+15.6, +21.3]` | **`<0.0001`** |
+| **Mixtral-8x7B** | GSM8K ($1,319$) | `k6_q3` → `k6_g3+heal` | 58.0 → 74.1 | **+16.1** | `[+13.2, +19.0]` | **`<0.0001`** |
+| **Mixtral-8x7B** | GSM8K ($1,319$) | `k6_g3+heal` → `k6_g3+ScaleQAT` | 74.1 → 72.9 | −1.2 | `[−3.6, +1.2]` | `0.37` (n.s.) |
+| **Qwen3-30B-A3B** | HumanEval ($164$) | `code k64_q3` → `code k64_g3+ScaleQAT` | 87.8 → 92.1 | +4.3 | `[−0.6, +9.1]` | `0.14` (n.s.) |
+| **Qwen3-30B-A3B** | MBPP ($257$) | `code k64_q3` → `code k64_g3+ScaleQAT` | 82.5 → 78.2 | −4.3 | `[−9.3, +0.4]` | `0.11` (n.s.) |
+| **Qwen3-30B-A3B** | HumanEval ($164$) | `full` → `code k64_g3+ScaleQAT` | 92.1 → 92.1 | 0.0 | — | `1.0` (n.s.) |
+| **Qwen3-30B-A3B** | MBPP ($257$) | `full` → `code k64_g3+ScaleQAT` | 82.9 → 78.2 | −4.7 | `[−10.1, +0.8]` | `0.12` (n.s.) |
+
+### 8. KL-vs-Retention Caveat Note
+`val_kl_after` is a **strong within-model rank correlation for router-only KL healing** (reliably separating Zone-1/2 recoveries from Zone-3 catastrophic collapses within a fixed model, domain, and loss), **not a universal cross-model / cross-regime threshold law**. Documented counterexamples:
+1. **2-bit MATH-500 & long-CoT math:** Low `val_kl_after` (`0.053–0.061` on Mixtral `g2 + Scale-QAT`; `0.114` on Qwen3-30B `k64_g2 + Scale-QAT`) coincides with severe MATH-500 / reasoning degradation (`6.4–6.6%` vs `38.2%` full on Mixtral; `40.0%` M3 with `37.5%` AIME24 truncation on Qwen3-30B).
+2. **Mixtral `k4`:** `math_easyep_k4 + heal` (`val_kl_after = 0.068`) and `k4_g3 + Scale-QAT` (`0.059`) retain only `14.8–15.0%` MATH-500 (`~39%` of `38.2%` full) despite low validation KL.
+3. **OLMoE medical:** `medical_easyep_k32 + heal` (`0.480`), `medical_gating_k32 + heal` (`0.541`), and `medical_easyep_k32_g3 + heal` (`0.581`) sit in what would be Zone 3 on math, yet still retain `20.8–24.7%` MedQA (`69–82%` of `30.2%` full) rather than collapsing to `0%`.
+4. **Teacher-free CE runs:** CE optimizes cross-entropy rather than teacher KL, so its logged validation loss (`0.095` on Moonlight `gating_k32+CE`, `0.418` on DSV2-Lite `gating_k32+CE`) is on a different scale and cannot share a KL cutoff.
+5. **Scale-QAT:** Optimizing scales/attention/norms can lower `val_kl_after` slightly while regressing test accuracy in healthy regimes (e.g., Qwen3-30B `k48_g3`: `0.060 → 0.055` KL with `61.4% → 57.8%` M3; Moonlight `k32_g3`: `0.026 → 0.023` KL with `79.2% → 77.8%` GSM8K).
+6. **5-seq validation-selection optimism:** Healing selects the best checkpoint across periodic evals on only `n_val = 5` held-out calibration sequences, introducing downward selection bias in reported `val_kl_after` (strongest when training more parameters under Scale-QAT).

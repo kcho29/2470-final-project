@@ -23,8 +23,8 @@ from pathlib import Path
 from safetensors import safe_open
 from safetensors.torch import save_file
 
-EXPERT_RE = re.compile(r"^(model\.layers\.(\d+)\.mlp\.experts\.)(\d+)(\..+)$")
-GATE_RE = re.compile(r"^model\.layers\.(\d+)\.mlp\.gate\.weight$")
+EXPERT_RE = re.compile(r"^(model\.layers\.(\d+)\.(?:mlp|block_sparse_moe)\.experts\.)(\d+)(\..+)$")
+GATE_RE = re.compile(r"^model\.layers\.(\d+)\.(?:mlp|block_sparse_moe)\.gate\.(weight|e_score_correction_bias)$")
 
 
 def resolve(model: str) -> Path:
@@ -45,7 +45,8 @@ def prune_checkpoint(src: str | Path, keep: dict[int, list[int]] | None, out: st
     keep = keep or {}
     sizes = {len(v) for v in keep.values()}
     assert len(sizes) <= 1, "fixed per-layer ratio required (same M in every layer)"
-    m = sizes.pop() if sizes else json.load(open(src / "config.json"))["num_experts"]
+    cfg_src = json.load(open(src / "config.json"))
+    m = sizes.pop() if sizes else int(cfg_src.get("num_experts") or cfg_src.get("num_local_experts") or cfg_src["n_routed_experts"])
     remap = {l: {old: new for new, old in enumerate(sorted(ks))} for l, ks in keep.items()}
     rows = {l: sorted(ks) for l, ks in keep.items()}
 
@@ -105,7 +106,14 @@ def prune_checkpoint(src: str | Path, keep: dict[int, list[int]] | None, out: st
     json.dump({"metadata": {}, "weight_map": final_map}, open(out / "model.safetensors.index.json", "w"), indent=1)
 
     cfg = json.load(open(src / "config.json"))
-    cfg["num_experts"] = m
+    if "num_experts" in cfg:
+        cfg["num_experts"] = m
+    elif "num_local_experts" in cfg:
+        cfg["num_local_experts"] = m
+    elif "n_routed_experts" in cfg:
+        cfg["n_routed_experts"] = m
+    else:
+        cfg["num_experts"] = m
     json.dump(cfg, open(out / "config.json", "w"), indent=2)
     for f in src.iterdir():
         if f.suffix in {".json", ".txt", ".model", ".jinja"} and f.name not in {"config.json", "model.safetensors.index.json"}:

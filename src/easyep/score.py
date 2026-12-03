@@ -82,17 +82,41 @@ class Recorder:
             self._cur_sims[j] = s.cpu()
 
 
+def _moe_block(layer):
+    """Return (attr_name, moe_module) for Qwen3Moe/OLMoE/Qwen2Moe (`mlp`) or Mixtral/PhiMoE (`block_sparse_moe`)."""
+    for name in ("mlp", "block_sparse_moe"):
+        m = getattr(layer, name, None)
+        if m is not None and hasattr(m, "experts") and hasattr(m, "gate"):
+            return name, m
+    return None, None
+
+
+def _num_experts(cfg) -> int:
+    return int(getattr(cfg, "num_experts", None) or getattr(cfg, "num_local_experts", None) or cfg.n_routed_experts)
+
+
+def _is_ds_router(gate) -> bool:
+    """DeepseekV2MoEGate / DeepseekV3TopkRouter returns (topk_indices, topk_weights) instead of raw logits."""
+    return not isinstance(gate, torch.nn.Linear)
+
+
 def _moe_forward(self, hidden_states: torch.Tensor):
-    """Drop-in replacement for Qwen3MoeSparseMoeBlock.forward (transformers 4.x) that also records stats.
-    Numerically identical to the original: same softmax/top-k/renorm and the same bf16 weighting."""
+    """Drop-in replacement for Qwen3Moe / OLMoE / Qwen2Moe / Mixtral / DeepseekV2 / DeepseekV3 MoE forward
+    (transformers 4.x) that also records EASY-EP stats."""
     B, S, D = hidden_states.shape
     x = hidden_states.view(-1, D)
-    router_logits = self.gate(x)
-    probs = F.softmax(router_logits, dim=1, dtype=torch.float)
-    w, idx = torch.topk(probs, self.top_k, dim=-1)
-    if self.norm_topk_prob:
-        w = w / w.sum(dim=-1, keepdim=True)
-    w_cast = w.to(x.dtype)
+    ds_router = _is_ds_router(self.gate)
+    if ds_router:
+        idx, w = self.gate(hidden_states)
+        router_logits = None
+        w_cast = w.to(x.dtype)
+    else:
+        router_logits = self.gate(x)
+        probs = F.softmax(router_logits, dim=1, dtype=torch.float)
+        w, idx = torch.topk(probs, self.top_k, dim=-1)
+        if getattr(self, "norm_topk_prob", True):
+            w = w / w.sum(dim=-1, keepdim=True)
+        w_cast = w.to(x.dtype)
 
     out = torch.zeros_like(x)
     enorm = torch.zeros(idx.shape, dtype=torch.float32, device=x.device)
@@ -102,22 +126,32 @@ def _moe_forward(self, hidden_states: torch.Tensor):
         enorm[tok, slot] = y.float().norm(dim=-1)
         out.index_add_(0, tok, (y * w_cast[tok, slot, None]).to(x.dtype))
 
+    if hasattr(self, "shared_expert"):
+        shared_out = self.shared_expert(x)
+        if hasattr(self, "shared_expert_gate"):
+            shared_out = F.sigmoid(self.shared_expert_gate(x)) * shared_out
+        out = out + shared_out
+    elif hasattr(self, "shared_experts") and self.shared_experts is not None:
+        out = out + self.shared_experts(x)
+
     rec: Recorder | None = getattr(self, "_easyep_recorder", None)
     if rec is not None:
         resid = rec._resid.pop(self._easyep_layer).view(-1, D)
         rec.record(self._easyep_layer, x, resid, out, idx, w, enorm)
+    if ds_router:
+        return out.view(B, S, D)
     return out.view(B, S, D), router_logits
 
 
 def find_moe_layers(model) -> list[int]:
     layers = model.model.layers
-    return [i for i, layer in enumerate(layers) if hasattr(layer.mlp, "experts") and hasattr(layer.mlp, "gate")]
+    return [i for i, layer in enumerate(layers) if _moe_block(layer)[1] is not None]
 
 
 def attach(model, rec: Recorder):
     for l in rec.moe_layers:
         layer = model.model.layers[l]
-        moe = layer.mlp
+        _, moe = _moe_block(layer)
         moe._easyep_layer = l
         moe._easyep_recorder = rec
         moe.forward = types.MethodType(_moe_forward, moe)
@@ -135,7 +169,7 @@ def load_calibration(path: str | Path) -> list[dict]:
 
 @torch.inference_mode()
 def score(model, demos: list[list[int]], keep_token_sims=True, log_every=1) -> Recorder:
-    n_experts = model.config.num_experts
+    n_experts = _num_experts(model.config)
     rec = Recorder(find_moe_layers(model), n_experts, len(demos), keep_token_sims)
     attach(model, rec)
     dev = model.model.embed_tokens.weight.device

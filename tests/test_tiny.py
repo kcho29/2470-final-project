@@ -731,3 +731,268 @@ def test_olmoe_end_to_end(tmp_path):
                    "--train", "router", "--steps", "6", "--lr", "1e-2", "--warmup", "0", "--val-frac", "0",
                    "--device", "cpu", "--dtype", "float32", "--log-every", "3", "--out", str(out)])
     assert s["n_changed_tensors"] == 2 and s["router_diag"] is not None
+
+
+def test_scale_qat_and_norms_stay_on_quant_grid(tmp_path):
+    """Scale-QAT (--train router,scales,norms) reduces KL while keeping every expert strictly on its b-bit grid."""
+    from transformers.models.olmoe import OlmoeConfig, OlmoeForCausalLM
+    from easyep import gptq, heal, quant
+
+    cfg = OlmoeConfig(hidden_size=64, intermediate_size=64, num_hidden_layers=2, num_attention_heads=4,
+                      num_key_value_heads=4, num_experts=8, num_experts_per_tok=2, norm_topk_prob=True,
+                      vocab_size=97, max_position_embeddings=256, tie_word_embeddings=False)
+    torch.manual_seed(1)
+    m = OlmoeForCausalLM(cfg).eval()
+    with torch.no_grad():
+        m.lm_head.weight.mul_(20)
+        for l in range(2):
+            m.model.layers[l].mlp.gate.weight.mul_(20)
+    src = tmp_path / "src"
+    m.save_pretrained(src)
+
+    cal = _calib(tmp_path)
+    qdir = tmp_path / "q2"
+    gptq.main(["--model", str(src), "--calib", str(cal), "--bits", "2", "--group", "32",
+               "--device", "cpu", "--out", str(qdir)])
+
+    out = tmp_path / "q2_healed"
+    s = heal.main(["--student", str(qdir), "--teacher", str(src), "--calib", str(cal), "--loss", "kl",
+                   "--train", "router,scales,norms", "--steps", "12", "--lr", "2e-3", "--warmup", "0",
+                   "--val-frac", "0", "--device", "cpu", "--dtype", "float32", "--log-every", "6", "--out", str(out)])
+    assert s["train_kl_after"] < s["train_kl_before"]
+    assert s["experts_off_quant_grid"] is False
+
+    # Every 32-element group in every expert matrix must have at most 2^2 = 4 unique values (exact 2-bit grid)
+    hm = OlmoeForCausalLM.from_pretrained(out).eval()
+    for l in range(2):
+        for ex in hm.model.layers[l].mlp.experts:
+            for p in ("gate_proj", "up_proj", "down_proj"):
+                w = getattr(ex, p).weight.detach().reshape(-1, 32)
+                for row in w:
+                    assert len(torch.unique(row)) <= 4
+
+
+def test_qwen2moe_shared_expert_end_to_end(tmp_path):
+    """Qwen2MoeForCausalLM (routed + shared_expert) works across quant/score/prune/gptq/heal."""
+    from transformers.models.qwen2_moe import Qwen2MoeConfig, Qwen2MoeForCausalLM
+    from easyep import gptq, heal, quant
+
+    cfg = Qwen2MoeConfig(hidden_size=64, intermediate_size=64, moe_intermediate_size=64,
+                         shared_expert_intermediate_size=64, num_hidden_layers=2, num_attention_heads=4,
+                         num_key_value_heads=4, num_experts=8, num_experts_per_tok=2, norm_topk_prob=True,
+                         decoder_sparse_step=1, vocab_size=97, max_position_embeddings=256, tie_word_embeddings=False)
+    torch.manual_seed(2)
+    m = Qwen2MoeForCausalLM(cfg).eval()
+    with torch.no_grad():
+        m.lm_head.weight.mul_(20)
+        for l in range(2):
+            m.model.layers[l].mlp.gate.weight.mul_(20)
+    src = tmp_path / "q2m_src"
+    m.save_pretrained(src)
+
+    ids = torch.randint(0, 97, (1, 16))
+    with torch.no_grad():
+        ref_logits = m(ids).logits.clone()
+    rec = score.Recorder(score.find_moe_layers(m), 8, 1)
+    score.attach(m, rec)
+    rec.start_demo(0)
+    with torch.no_grad():
+        got_logits = m(ids).logits
+    rec.end_demo()
+    torch.testing.assert_close(got_logits, ref_logits)
+
+    ms = select.method_scores({k: v.sum(0).numpy() for k, v in rec.stats.items()}, "easyep")
+    keep = {l: ks for l, ks in enumerate(select.topm(ms, 4))}
+    keep_path = tmp_path / "keep.json"
+    json.dump({"keep": {str(l): v for l, v in keep.items()}}, open(keep_path, "w"))
+
+    cal = _calib(tmp_path)
+    qdir = tmp_path / "q2m_gptq"
+    gptq.main(["--model", str(src), "--calib", str(cal), "--keep", str(keep_path), "--bits", "3",
+               "--group", "32", "--device", "cpu", "--out", str(qdir)])
+    pm = Qwen2MoeForCausalLM.from_pretrained(qdir).eval()
+    assert pm.config.num_experts == 4 and hasattr(pm.model.layers[0].mlp, "shared_expert")
+
+    out = tmp_path / "q2m_healed"
+    s = heal.main(["--student", str(qdir), "--teacher", str(src), "--calib", str(cal), "--loss", "kl",
+                   "--train", "router,scales", "--steps", "12", "--lr", "2e-3", "--warmup", "0",
+                   "--val-frac", "0", "--device", "cpu", "--dtype", "float32", "--log-every", "6", "--out", str(out)])
+    assert s["train_kl_after"] < s["train_kl_before"] and s["router_diag"] is not None
+
+
+def test_mixtral_block_sparse_moe_end_to_end(tmp_path):
+    """MixtralForCausalLM (block_sparse_moe, w1/w3/w2, num_local_experts) works across score/prune/gptq/heal."""
+    from transformers.models.mixtral import MixtralConfig, MixtralForCausalLM
+    from easyep import gptq, heal
+
+    cfg = MixtralConfig(hidden_size=64, intermediate_size=64, num_hidden_layers=2, num_attention_heads=4,
+                        num_key_value_heads=4, num_local_experts=8, num_experts_per_tok=2,
+                        vocab_size=97, max_position_embeddings=256, tie_word_embeddings=False)
+    torch.manual_seed(3)
+    m = MixtralForCausalLM(cfg).eval()
+    with torch.no_grad():
+        m.lm_head.weight.mul_(20)
+        for l in range(2):
+            m.model.layers[l].block_sparse_moe.gate.weight.mul_(20)
+    src = tmp_path / "mix_src"
+    m.save_pretrained(src)
+
+    ids = torch.randint(0, 97, (1, 16))
+    with torch.no_grad():
+        ref_logits = m(ids).logits.clone()
+    rec = score.Recorder(score.find_moe_layers(m), 8, 1)
+    score.attach(m, rec)
+    rec.start_demo(0)
+    with torch.no_grad():
+        got_logits = m(ids).logits
+    rec.end_demo()
+    torch.testing.assert_close(got_logits, ref_logits)
+
+    ms = select.method_scores({k: v.sum(0).numpy() for k, v in rec.stats.items()}, "easyep")
+    keep = {l: ks for l, ks in enumerate(select.topm(ms, 4))}
+    keep_path = tmp_path / "keep_mix.json"
+    json.dump({"keep": {str(l): v for l, v in keep.items()}}, open(keep_path, "w"))
+
+    cal = _calib(tmp_path)
+    qdir = tmp_path / "mix_gptq"
+    gptq.main(["--model", str(src), "--calib", str(cal), "--keep", str(keep_path), "--bits", "3",
+               "--group", "32", "--device", "cpu", "--out", str(qdir)])
+    pm = MixtralForCausalLM.from_pretrained(qdir).eval()
+    assert pm.config.num_local_experts == 4 and len(pm.model.layers[0].block_sparse_moe.experts) == 4
+
+    out = tmp_path / "mix_healed"
+    s = heal.main(["--student", str(qdir), "--teacher", str(src), "--calib", str(cal), "--loss", "kl",
+                   "--train", "router,attn,scales", "--steps", "12", "--lr", "3e-4", "--warmup", "0",
+                   "--val-frac", "0", "--device", "cpu", "--dtype", "float32", "--log-every", "6", "--out", str(out)])
+    assert s["train_kl_after"] < s["train_kl_before"] and s["router_diag"] is not None
+
+
+def test_code_grading_humaneval_and_mbpp():
+    he_item = {
+        "id": "HumanEval-0",
+        "kind": "code",
+        "entry_point": "add_one",
+        "code_prompt": "from typing import List\n\ndef add_one(xs: List[int]) -> List[int]:\n    \"\"\"Add 1.\"\"\"\n",
+        "test": "def check(candidate):\n    assert candidate([1, 2]) == [2, 3]\n",
+    }
+    # Full function inside <think>...</think> + ```python``` block (relying on header import List)
+    ok_full = "<think>easy</think>\n```python\ndef add_one(xs: List[int]) -> List[int]:\n    return [x + 1 for x in xs]\n```"
+    assert grade.grade(he_item, ok_full) is True
+    # Body-only completion
+    ok_body = "```python\n    return [x + 1 for x in xs]\n```"
+    assert grade.grade(he_item, ok_body) is True
+    # Unclosed thinking tag -> False
+    assert grade.grade(he_item, "<think>trunc\n```python\ndef add_one(xs): return [x+1 for x in xs]\n```") is False
+    # Wrong answer -> False
+    assert grade.grade(he_item, "```python\ndef add_one(xs): return xs\n```") is False
+    # Infinite loop respects timeout -> False
+    assert grade.grade_code(he_item, "```python\ndef add_one(xs):\n    while True: pass\n```", timeout=0.5) is False
+
+    mbpp_item = {
+        "id": "mbpp-1",
+        "kind": "code",
+        "test_imports": ["import math"],
+        "test_list": ["assert sq(3) == 9", "assert sq(4) == 16"],
+    }
+    assert grade.grade(mbpp_item, "```python\ndef sq(x): return int(math.pow(x, 2))\n```") is True
+    assert grade.grade(mbpp_item, "```python\ndef sq(x): return x + 1\n```") is False
+    # LiveCodeBench calibration item without tests still returns None
+    assert grade.grade({"id": "lcb-1", "kind": "code"}, "```python\nprint(1)\n```") is None
+
+
+def test_deepseekv3_moonlight_end_to_end(tmp_path):
+    """DeepseekV3ForCausalLM (Moonlight-16B arch: first_k_dense_replace=1, sigmoid router + bias, shared_experts, MLA)."""
+    from transformers.models.deepseek_v3 import DeepseekV3Config, DeepseekV3ForCausalLM
+    from easyep import gptq, heal, quant
+
+    cfg = DeepseekV3Config(
+        hidden_size=64, intermediate_size=64, moe_intermediate_size=64,
+        num_hidden_layers=3, first_k_dense_replace=1,
+        num_attention_heads=4, num_key_value_heads=4,
+        kv_lora_rank=16, q_lora_rank=16, qk_rope_head_dim=8, qk_nope_head_dim=8, v_head_dim=16,
+        n_routed_experts=8, n_shared_experts=1, num_experts_per_tok=2, n_group=1, topk_group=1,
+        norm_topk_prob=True, routed_scaling_factor=2.5,
+        vocab_size=97, max_position_embeddings=256, tie_word_embeddings=False,
+    )
+    torch.manual_seed(4)
+    m = DeepseekV3ForCausalLM(cfg).eval()
+    with torch.no_grad():
+        m.lm_head.weight.mul_(20)
+        for l in (1, 2):
+            m.model.layers[l].mlp.gate.weight.mul_(20)
+    src = tmp_path / "ds3_src"
+    m.save_pretrained(src)
+
+    # 1. Exact scoring forward (layer 0 dense, layers 1-2 MoE)
+    ids = torch.randint(0, 97, (1, 16))
+    with torch.no_grad():
+        ref_logits = m(ids).logits.clone()
+    assert score.find_moe_layers(m) == [1, 2]
+    rec = score.Recorder(score.find_moe_layers(m), 8, 1)
+    score.attach(m, rec)
+    rec.start_demo(0)
+    with torch.no_grad():
+        got_logits = m(ids).logits
+    rec.end_demo()
+    torch.testing.assert_close(got_logits, ref_logits)
+
+    # 2. Select + Domain GPTQ + Prune (8 -> 4 routed experts, keeping dense layer 0 + shared_experts)
+    ms = select.method_scores({k: v.sum(0).numpy() for k, v in rec.stats.items()}, "easyep")
+    keep = {l: ks for l, ks in zip([1, 2], select.topm(ms, 4))}
+    keep_path = tmp_path / "keep_ds3.json"
+    json.dump({"keep": {str(l): v for l, v in keep.items()}}, open(keep_path, "w"))
+
+    cal = _calib(tmp_path)
+    qdir = tmp_path / "ds3_gptq"
+    gptq.main(["--model", str(src), "--calib", str(cal), "--keep", str(keep_path), "--bits", "3",
+               "--group", "32", "--device", "cpu", "--out", str(qdir)])
+    pm = DeepseekV3ForCausalLM.from_pretrained(qdir).eval()
+    assert pm.config.n_routed_experts == 4 and len(pm.model.layers[1].mlp.experts) == 4
+    assert pm.model.layers[1].mlp.gate.e_score_correction_bias.shape == (4,)
+
+    # 3. Heal with router + MLA attn LoRA + Scale-QAT
+    out = tmp_path / "ds3_healed"
+    s = heal.main(["--student", str(qdir), "--teacher", str(src), "--calib", str(cal), "--loss", "kl",
+                   "--train", "router,attn,scales", "--steps", "12", "--lr", "3e-4", "--warmup", "0",
+                   "--val-frac", "0", "--device", "cpu", "--dtype", "float32", "--log-every", "6", "--out", str(out)])
+    assert s["train_kl_after"] < s["train_kl_before"] and s["router_diag"] is not None
+
+
+def test_pack_awq_int4_exact_vllm_roundtrip(tmp_path):
+    """Verify pack_gptq.pack_expert_linear_awq4 matches vLLM MoeWNA16Method's
+    convert_awq_tensor unpacker bit-for-bit, and shrinks a pruned checkpoint."""
+    from easyep import pack_gptq
+
+    torch.manual_seed(7)
+    n, k, g = 64, 256, 128
+    w = torch.randn(n, k) * 0.05
+    q_ref, zp_ref, sc_ref = pack_gptq.quantize_asym_int4(w, group_size=g)
+    qw, qz, sc = pack_gptq.pack_expert_linear_awq4(w, group_size=g)
+    assert qw.shape == (k, n // 8) and qw.dtype == torch.int32
+    assert qz.shape == (k // g, n // 8) and qz.dtype == torch.int32
+    assert sc.shape == (k // g, n) and sc.dtype == torch.float16
+
+    # Mirror vLLM MoeWNA16Method.convert_awq_tensor verbatim
+    def vllm_unpack_awq(tensor: torch.Tensor, tensor_type: str) -> torch.Tensor:
+        size0 = tensor.size(0)
+        t = tensor.view(torch.uint8)
+        shifter = torch.tensor([0, 4], dtype=torch.uint8)
+        t = (t[:, :, None] >> shifter) & 0xF
+        rev = [0, 4, 1, 5, 2, 6, 3, 7]
+        t = t.view(-1, 8)[:, rev].view(size0, -1).T.contiguous()
+        if tensor_type == "qweight":
+            return t[:, 1::2] * 16 + t[:, ::2]
+        return t[1::2, :] * 16 + t[::2, :]
+
+    qw_vllm = vllm_unpack_awq(qw, "qweight")  # [N, K//2] uint8: lo=even, hi=odd
+    q_got = torch.empty((n, k), dtype=torch.uint8)
+    q_got[:, ::2] = qw_vllm & 0xF
+    q_got[:, 1::2] = (qw_vllm >> 4) & 0xF
+    assert torch.equal(q_got, q_ref)
+
+    qz_vllm = vllm_unpack_awq(qz, "qzeros")  # [N//2, K//g] uint8: lo=even row, hi=odd row
+    zp_got = torch.empty((n, k // g), dtype=torch.uint8)
+    zp_got[::2, :] = qz_vllm & 0xF
+    zp_got[1::2, :] = (qz_vllm >> 4) & 0xF
+    assert torch.equal(zp_got, zp_ref)
+    assert torch.equal(sc.T, sc_ref)

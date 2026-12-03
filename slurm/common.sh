@@ -48,4 +48,4 @@ export VLLM_USE_FLASHINFER_SAMPLER=0
 
 # map a domain to its calibration benchmark (keep in sync with easyep/data.py CALIBRATION)
 calib_bench() { case "$1" in math) echo aime23;; science) echo gpqa_main_nodiamond;; medical) echo medqa_train;; code) echo lcb_v3;; esac; }
-eval_benches() { case "$1" in math) echo "aime24 aime25 hmmt25";; math_broad) echo "math500 gsm8k";; science) echo gpqa_diamond;; medical) echo medqa_test;; all) echo "aime24 aime25 hmmt25 gpqa_diamond medqa_test";; esac; }
+eval_benches() { case "$1" in math) echo "aime24 aime25 hmmt25";; math_broad) echo "math500 gsm8k";; science) echo gpqa_diamond;; medical) echo medqa_test;; code) echo "humaneval mbpp";; all) echo "aime24 aime25 hmmt25 gpqa_diamond medqa_test";; esac; }

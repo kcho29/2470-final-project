@@ -21,7 +21,12 @@ condo_pend=$(squeue -h -q carney-gcondo2 -t PD | wc -l)
 CONDO_CAP=80
 
 choice=${FORCE:-condo}
-if [ "${FAST:-1}" = 1 ]; then GPUS="h100|b200"; SGPUS="h100|h100-nvl|b200"; else GPUS="h100|b200|maxq"; SGPUS="h100|h100-nvl|b200|maxq"; fi
+if [ -z "${GPUS:-}" ]; then
+  if [ "${FAST:-1}" = 1 ]; then GPUS="h100|b200"; else GPUS="h100|b200|maxq"; fi
+fi
+if [ -z "${SGPUS:-}" ]; then
+  if [ "${FAST:-1}" = 1 ]; then SGPUS="h100|h100-nvl|b200"; else SGPUS="h100|h100-nvl|b200|maxq"; fi
+fi
 
 if [ "$choice" = condo ]; then
   FLAGS=(-p gpu-he --account=carney-lkozachk-condo2 --qos=carney-gcondo2 --gres=gpu:1 --constraint="$GPUS")

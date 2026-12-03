@@ -23,7 +23,10 @@ math,Domain GPTQ,full_g3-math-160k,14.491717632,65.13888888888889
 math,Domain GPTQ,math_easyep_k64_g3-math-160k,8.786939904,60.27777777777778
 math,Prune + RTN + router heal,math_easyep_k48_q3_heal-router-200,7.360745472,60.0
 math,Prune + RTN + router heal,math_easyep_k64_q3_heal-router-200,8.786939904,61.805555555555564
+math,Pipeline (EASY-EP + GPTQ + heal),math_easyep_k48_g3-math-160k_heal-router+attn+scales+norms-250,7.360745472,57.77777777777778
 math,Pipeline (EASY-EP + GPTQ + heal),math_easyep_k48_g3-math-160k_heal-router-200,7.360745472,61.38888888888889
+math,Pipeline (EASY-EP + GPTQ + heal),math_easyep_k64_g2-math-160k_heal-router+attn+scales+norms-300,6.9608448,40.0
+math,Pipeline (EASY-EP + GPTQ + heal),math_easyep_k64_g3-math-160k_heal-router+attn+scales+norms-250,8.786939904,63.88888888888889
 math,Pipeline (EASY-EP + GPTQ + heal),math_easyep_k64_g3-math-160k_heal-router-200,8.786939904,64.58333333333333
 math_broad,Quantize only (RTN),full,61.064220672,96.7562547384382
 math_broad,Quantize only (RTN),full_q3,14.491717632,96.21834723275208

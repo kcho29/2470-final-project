@@ -1,0 +1,16 @@
+{
+  "tag": "code_gating_k64",
+  "model": "/dev/shm/easyep-code-10012152/code_gating_k64",
+  "bench": "humaneval",
+  "n": 1,
+  "num_problems": 164,
+  "pass@1": 68.90243902439023,
+  "mean_tokens": 6804.762195121952,
+  "truncated_frac": 0.3231707317073171,
+  "batch_gen_seconds": 3956.007517337799,
+  "batch_output_tok_per_s": 1171.078664460589,
+  "batch_benches": [
+    "humaneval",
+    "mbpp"
+  ]
+}

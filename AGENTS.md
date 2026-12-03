@@ -88,17 +88,18 @@ teammate with Oscar access to rsync them from their `/oscar/scratch/$USER/easyep
 `slurm/resubmit_*.sh` are dated one-off scripts kept for the record; don't treat them as the canonical workflow
 (`slurm/run_all.sh` is).
 
-## Status / open work (updated 2026-12-02)
+## Status / open work (updated 2026-12-03)
 
-* **Phase 1 (reproduction):** done for math, science, medical (`figs/methods_at_k64.png`, `figs/acc_vs_experts.png`). Code domain (`lcb_v3`) has calibration scores/SNR only (no eval harness).
-* **Phase 2 (self-speculative drafting & divergence proxy):** done (`divergence.py` / `div_analysis.py`, `figs/divergence.csv`, `figs/acceptance_matrix.png`, `figs/tv_vs_accuracy_math.png`).
-* **Phase 3 (frontier, domain GPTQ, router healing, H-sel, rigor controls):** complete on **Qwen3-30B-A3B** (except 2 pending bonus controls) and **OLMoE-1B-7B-0125-Instruct** — see `runs/FINDINGS.md` for full tables. Key modules:
-  * `heal.py`: supports `--loss {kl,ce}` (`HEAL_LOSS=ce` in `eval.sbatch` for teacher-free CE) and logs before/after `router_diag` in `easyep_heal.json`.
-  * `bench_speed.py` / `slurm/bench_speed.sbatch`: controlled same-GPU vLLM throughput benchmark (`runs/speed/*.json`).
-  * `quant.py` / `gptq.py` / `divergence.py` / `eval.sbatch`: generalized across Qwen3-30B, Qwen3-235B (94 layers, `/dev/shm` → `$TMPDIR` fallback), and OLMoE-1B-7B (64 experts).
-  * `viz.py`: updated `parse_tag()` for GPTQ/merge/heal/pipeline tags, plus `gptq_domains.png` and `healsel_math.png`.
-* **Completed & synced — OLMoE-1B-7B (`runs/olmoe/`, 118 summaries / 62 tags):** 100% done (`9885131` + `9886421`). `k48_g3+heal` achieves **61.4% GSM8K / 18.0% MATH-500 at 2.85 GB** (4.9× smaller than 13.84 GB full 66.2/23.2, +8.9 pts over 2.85 GB RTN); confirms the universal `val_kl_after` threshold law cross-architecture.
-* **In flight on Oscar (as of 2026-12-02 ~13:47 ET):**
-  * **Qwen3-235B-A22B (`runs/q235/`):** Stage 3A math ($K^*=48$) is 100% done & synced (`easyep` 69.4% → **71.1% healed**, within 2.2 pts of 470 GB full 73.3%; `gating`, `gating+KL`, `gating+CE`, `frequency+KL` all **0.0%**, `val_kl_after` 0.587–0.929). Stage 3B `medical_easyep_k48` = 59.0% MedQA. `9853786` is timing out at 30h during collapsed `medical_gating_k48`; continuation **`9959861`** (`afterany:9853786`, 30h `gpu-he`) is queued with reordered `slurm/q235_all.sbatch` so `medical_easyep_k48 + heal` and Stage 3C (`math_easyep_k48_g3-math-160k + heal`) run first.
-  * **Qwen3-30B-A3B controls (`gpu-he` condo, pending):** `9959935` (`e-math-k64-heal-off`, 6h) and `9959936` (`e-mix-k64-broad`, 8h).
-  * **Next agent checklist:** rsync new `.summary.json` + `easyep_*.json` from `oscar:/oscar/scratch/kcho29/easyep/eval/` (30B → `runs/eval/`) and `oscar:/oscar/scratch/kcho29/easyep235/eval/` (235B → `runs/q235/eval/`), run `python -m easyep.viz results --runs runs/eval --out figs/`, and log landed results in `runs/FINDINGS.md`. Remember to delete `$HF_HOME/hub/models--Qwen--Qwen3-235B-A22B` when the 235B study ends (scratch grace period: ~18 days left as of Dec 2).
+* **Completed & synced across 6 MoE architectures / 5 labs / 4 domains (~666 summaries, 128 healed runs):**
+  * **Qwen3-30B-A3B (`runs/eval/`):** Math, Science, Medical, broad math, off-domain controls, 2×2 GPTQ×Heal synergy, Goal B `errn` mixed-precision (`+1.07`, $z=3.37$), 2-bit Scale-QAT, and Python execution Coding (`humaneval`, `mbpp`).
+  * **OLMoE-1B-7B (`runs/olmoe/`):** 100% done (62-config 2D grid + Scale-QAT / 2-Stage Frontier Smash).
+  * **Moonlight-16B-A3B (`runs/moonlight/`):** 100% done (DeepSeek-V3 arch: sigmoid + 2 shared + MLA, Math + Code + OOD).
+  * **DeepSeek-V2-Lite (`runs/dsv2lite/`):** 100% done (DeepSeek-V2 arch: unnormalized softmax + 2 shared + MLA, Math + Code + OOD + Scale-QAT).
+  * **Mixtral-8x7B (`runs/mixtral/`):** 100% done (coarse 8-expert top-2, bf16 + RTN + 3b/2b GPTQ + Heal + Scale-QAT).
+  * **Qwen3-235B-A22B (`runs/q235/`):** Stage 3A Math (`K*=48`: `71.1%` healed vs `73.3%` full; all 4 naive controls `0.0%`) and Stage 3B Medical (`87.5%` lenient / `59.0%` strict due to 401 missing-`\` `boxed{X}` → `90.4%` healed) complete & synced.
+  * **New modules:** `pack_gptq.py` (bit-exact AWQ/`MoeWNA16` real INT4 packer), `heal.py` (`QuantScaleLinear` Scale-QAT + `MasterNorm`), `grade.py` (isolated `python -I` HumanEval/MBPP grader), `viz_cross.py` (7 presentation-themed cross-model figures including `small_models_compression.png`), plus `docs/ARCHITECTURE_GUIDE.md` and `docs/SAMPLE_OUTPUTS.md`.
+* **In flight on Oscar (as of 2026-12-03 ~16:15 ET):**
+  * `10008528` (`q235-g3`, 8-GPU `gpu3201`): passed all 94 layers of 3-bit Domain GPTQ with zero NaNs; in 200-step router healing (`val KL` dropped `0.0993 → 0.0797` by step 25).
+  * `10011116` (`q30b-code`, `gpu4101`): finishing final tag `code_gating_k64_heal-router-200`.
+  * `10023553` (`q30b-pack4`, `gpu4101`): real packed 4-bit INT4 (`MoeWNA16`) VRAM + accuracy verification on `Qwen3-30B k64`.
+  * **Reminder:** Delete `$HF_HOME/hub/models--Qwen--Qwen3-235B-A22B` (~438 GB) and abandoned `/oscar/scratch/kcho29/easyep_q15moe` once `10008528` completes (scratch soft limit 512 GB).

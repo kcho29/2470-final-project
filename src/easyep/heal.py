@@ -56,11 +56,13 @@ import torch.nn.functional as F
 from safetensors import safe_open
 from safetensors.torch import save_file
 
+from .gptq import _expert_projs
 from .prune import resolve
-from .score import find_moe_layers, load_calibration
+from .score import _is_ds_router, _moe_block, _num_experts, find_moe_layers, load_calibration
 
-GROUPS = ("router", "attn", "experts")
+GROUPS = ("router", "attn", "experts", "scales", "norms")
 ATTN_PROJS = ("q_proj", "k_proj", "v_proj", "o_proj")
+ALL_ATTN_PROJS = ATTN_PROJS + ("q_a_proj", "q_b_proj", "kv_a_proj_with_mqa", "kv_b_proj")
 EXPERT_PROJS = ("gate_proj", "up_proj", "down_proj")
 
 
@@ -78,6 +80,27 @@ class MasterLinear(nn.Module):
 
     def forward(self, x):
         return F.linear(x, self.weight.to(x.dtype))
+
+    def merged(self) -> torch.Tensor:
+        return self.weight.detach().to(self.out_dtype)
+
+
+class MasterParamRouter(nn.Module):
+    """Wrap DeepseekV2MoEGate / DeepseekV3TopkRouter so its `weight` trains as an fp32 master copy."""
+
+    def __init__(self, base: nn.Module):
+        super().__init__()
+        self.base = base
+        self.out_dtype = base.weight.dtype
+        self.weight = nn.Parameter(base.weight.detach().float().clone())
+
+    def forward(self, hidden_states: torch.Tensor):
+        old_w = self.base.weight
+        self.base._parameters["weight"] = self.weight.to(self.out_dtype)
+        try:
+            return self.base(hidden_states)
+        finally:
+            self.base._parameters["weight"] = old_w
 
     def merged(self) -> torch.Tensor:
         return self.weight.detach().to(self.out_dtype)
@@ -103,6 +126,66 @@ class LoRALinear(nn.Module):
         return (w.float() + (self.lora_B @ self.lora_A).detach() * self.scale).to(w.dtype)
 
 
+class QuantScaleLinear(nn.Module):
+    """Exact bit-budget-preserving Scale-QAT wrapper for a fake-quantized expert Linear.
+
+    Factors W [O, I] onto its b-bit g128 grid: W ~= (q_int - zero) * scale_fp16. Freezes the b-bit integer codes
+    `q_minus_zero = q_int - zero` (stored as int8) and trains ONLY the fp16 per-group scales (via fp32 master + fp16
+    STE). Zero extra storage bytes: every saved tensor remains strictly on an exact b-bit g128 GPTQ grid.
+    """
+
+    def __init__(self, base: nn.Linear, bits: int, group: int = 128):
+        super().__init__()
+        assert base.bias is None
+        w = base.weight.detach()
+        o, i = w.shape
+        assert i % group == 0, (w.shape, group)
+        self.out_features, self.in_features = o, i
+        self.bits, self.group = bits, group
+        self.out_dtype = w.dtype
+        wf = w.float().reshape(o, i // group, group)
+        mn, mx = wf.amin(-1, keepdim=True), wf.amax(-1, keepdim=True)
+        qmax = (1 << bits) - 1
+        scale0 = ((mx - mn) / qmax).clamp(min=1e-7).half().float()
+        zero0 = torch.round(-mn / scale0).clamp(0, qmax)
+        q_int = torch.round(wf / scale0 + zero0).clamp(0, qmax)
+        self.register_buffer("q_minus_zero", (q_int - zero0).to(torch.int8))
+        self.register_buffer("scale0", scale0)
+        self.log_mult = nn.Parameter(torch.zeros_like(scale0))
+
+    def _eff_scale(self) -> torch.Tensor:
+        s = self.scale0 * torch.exp(self.log_mult.clamp(-2.0, 2.0))
+        return s + (s.half().float() - s).detach()
+
+    def forward(self, x):
+        w = (self.q_minus_zero.float() * self._eff_scale()).reshape(self.out_features, self.in_features).to(x.dtype)
+        return F.linear(x, w)
+
+    def merged(self) -> torch.Tensor:
+        s_fp16 = (self.scale0 * torch.exp(self.log_mult.detach().clamp(-2.0, 2.0))).half().float()
+        return (self.q_minus_zero.float() * s_fp16).reshape(self.out_features, self.in_features).to(self.out_dtype)
+
+
+class MasterNorm(nn.Module):
+    """Wrap an RMSNorm module so its weight is trained as an fp32 master copy (zero extra storage bytes)."""
+
+    def __init__(self, base: nn.Module):
+        super().__init__()
+        self.eps = getattr(base, "variance_epsilon", getattr(base, "eps", 1e-6))
+        self.out_dtype = base.weight.dtype
+        self.weight = nn.Parameter(base.weight.detach().float().clone())
+
+    def forward(self, hidden_states: torch.Tensor):
+        input_dtype = hidden_states.dtype
+        x = hidden_states.float()
+        var = x.pow(2).mean(-1, keepdim=True)
+        x = x * torch.rsqrt(var + self.eps)
+        return (self.weight * x).to(input_dtype)
+
+    def merged(self) -> torch.Tensor:
+        return self.weight.detach().to(self.out_dtype)
+
+
 def _transfer_hf_hook(old: nn.Module, new: nn.Module) -> nn.Module:
     """If accelerate attached an AlignDevicesHook (`device_map='auto'`), move it onto the replacement module."""
     hook = getattr(old, "_hf_hook", None)
@@ -113,28 +196,56 @@ def _transfer_hf_hook(old: nn.Module, new: nn.Module) -> nn.Module:
     return new
 
 
-def add_trainable(model, groups, rank: int) -> dict[str, nn.Module]:
+def add_trainable(model, groups, rank: int, qmeta: dict | None = None, keep_map: dict | None = None) -> dict[str, nn.Module]:
     """Freeze `model` and swap in trainable modules. Returns {checkpoint key of the weight: module}."""
     model.requires_grad_(False)
     mods: dict[str, nn.Module] = {}
     layers = model.model.layers
     for l in find_moe_layers(model):
-        moe = layers[l].mlp
+        attr, moe = _moe_block(layers[l])
         if "router" in groups:
-            moe.gate = _transfer_hf_hook(moe.gate, MasterLinear(moe.gate))
-            mods[f"model.layers.{l}.mlp.gate.weight"] = moe.gate
+            wrapped = MasterParamRouter(moe.gate) if _is_ds_router(moe.gate) else MasterLinear(moe.gate)
+            moe.gate = _transfer_hf_hook(moe.gate, wrapped)
+            mods[f"model.layers.{l}.{attr}.gate.weight"] = moe.gate
         if "experts" in groups:
             for j, ex in enumerate(moe.experts):
-                for p in EXPERT_PROJS:
+                for p in _expert_projs(ex):
                     old = getattr(ex, p)
                     setattr(ex, p, _transfer_hf_hook(old, LoRALinear(old, rank)))
-                    mods[f"model.layers.{l}.mlp.experts.{j}.{p}.weight"] = getattr(ex, p)
+                    mods[f"model.layers.{l}.{attr}.experts.{j}.{p}.weight"] = getattr(ex, p)
+        if "scales" in groups:
+            assert qmeta is not None, "--train scales requires a quantized student with easyep_quant.json"
+            grp = int(qmeta.get("group", 128))
+            l_bits = qmeta["bits"][str(l)]
+            orig_ids = (keep_map[str(l)] if (keep_map and str(l) in keep_map and len(l_bits) > len(moe.experts))
+                        else list(range(len(moe.experts))))
+            for j, ex in enumerate(moe.experts):
+                b = int(l_bits[orig_ids[j]])
+                if b >= 16:
+                    continue
+                for p in _expert_projs(ex):
+                    old = getattr(ex, p)
+                    setattr(ex, p, _transfer_hf_hook(old, QuantScaleLinear(old, bits=b, group=grp)))
+                    mods[f"model.layers.{l}.{attr}.experts.{j}.{p}.weight"] = getattr(ex, p)
     if "attn" in groups:
         for l, layer in enumerate(layers):
-            for p in ATTN_PROJS:
+            for p in ALL_ATTN_PROJS:
+                if not hasattr(layer.self_attn, p):
+                    continue
                 old = getattr(layer.self_attn, p)
+                if not isinstance(old, nn.Linear):
+                    continue
                 setattr(layer.self_attn, p, _transfer_hf_hook(old, LoRALinear(old, rank)))
                 mods[f"model.layers.{l}.self_attn.{p}.weight"] = getattr(layer.self_attn, p)
+    if "norms" in groups:
+        for l, layer in enumerate(layers):
+            for nname in ("input_layernorm", "post_attention_layernorm"):
+                old = getattr(layer, nname)
+                setattr(layer, nname, _transfer_hf_hook(old, MasterNorm(old)))
+                mods[f"model.layers.{l}.{nname}.weight"] = getattr(layer, nname)
+        old_n = model.model.norm
+        model.model.norm = _transfer_hf_hook(old_n, MasterNorm(old_n))
+        mods["model.norm.weight"] = model.model.norm
     return mods
 
 
@@ -258,7 +369,7 @@ def router_stats(student, seqs, prev_topk: dict[int, list[torch.Tensor]] | None 
     was = student.training
     student.eval()
     layers = find_moe_layers(student)
-    m = student.config.num_experts
+    m = _num_experts(student.config)
     top_k = student.config.num_experts_per_tok
     dev = student.get_input_embeddings().weight.device
     ent_sum = {l: 0.0 for l in layers}
@@ -270,6 +381,16 @@ def router_stats(student, seqs, prev_topk: dict[int, list[torch.Tensor]] | None 
     def hook(l):
         def _fn(mod, inp, out):
             lo, hi = cur_span
+            if isinstance(out, tuple):  # DeepseekV2/V3 router returns (topk_indices, topk_weights)
+                idx = out[0][lo:hi].detach().cpu()
+                w = out[1][lo:hi].detach().float()
+                probs = w / (w.sum(-1, keepdim=True) + 1e-12)
+                ent = -(probs * (probs.clamp_min(1e-12)).log()).sum(-1)
+                ent_sum[l] += float(ent.sum().item())
+                tok_cnt[l] += int(idx.shape[0])
+                counts[l].index_add_(0, idx.reshape(-1), torch.ones(idx.numel(), dtype=torch.long))
+                topks[l].append(idx)
+                return
             logits = out[lo:hi].float()
             probs = F.softmax(logits, dim=-1)
             ent = -(probs * (probs.clamp_min(1e-12)).log()).sum(-1)
@@ -280,7 +401,7 @@ def router_stats(student, seqs, prev_topk: dict[int, list[torch.Tensor]] | None 
             topks[l].append(idx)
         return _fn
 
-    handles = [student.model.layers[l].mlp.gate.register_forward_hook(hook(l)) for l in layers]
+    handles = [_moe_block(student.model.layers[l])[1].gate.register_forward_hook(hook(l)) for l in layers]
     try:
         for s in seqs:
             cur_span[0], cur_span[1] = completion_span(s)
@@ -370,7 +491,9 @@ def heal(args) -> dict:
     t0 = time.time()
 
     student_dir = resolve(args.student)
-    quantized = (student_dir / "easyep_quant.json").exists()
+    qmeta = json.load(open(student_dir / "easyep_quant.json")) if (student_dir / "easyep_quant.json").exists() else None
+    keep_map = json.load(open(student_dir / "easyep_keep.json")) if (student_dir / "easyep_keep.json").exists() else None
+    quantized = qmeta is not None
     if quantized and "experts" in groups:
         print("[heal] WARNING: merging expert LoRA into a fake-quantized student moves its experts off the "
               "quantization grid; the saved experts are bf16, not b-bit (re-quantize afterwards; not implemented)",
@@ -420,17 +543,17 @@ def heal(args) -> dict:
         t_head = tgt["lm_head"].to(odev, student.lm_head.weight.dtype)
         t_hidden = {id(s): h for s, h in zip(seqs, tgt["hidden"])}
         targets = lambda s: (t_hidden[id(s)].to(odev, non_blocking=True), t_head)  # noqa: E731
-    layer0 = student.model.layers[find_moe_layers(student)[0]].mlp
+    _, layer0 = _moe_block(student.model.layers[find_moe_layers(student)[0]])
     # accelerate's device_map="auto" wraps .forward via _hf_hook (saving stock method in _old_forward);
     # only reject easyep.score's non-differentiable MoE forward patch.
     raw_fwd = getattr(layer0, "_old_forward", layer0.forward)
     assert getattr(raw_fwd, "__func__", raw_fwd) is type(layer0).forward, \
         "MoE forward is patched; healing needs the stock (differentiable) one"
-    print(f"[heal] student: {student.config.num_experts} experts/layer, top-{student.config.num_experts_per_tok}, "
-          f"norm_topk_prob={layer0.norm_topk_prob} (config: {student.config.norm_topk_prob}); "
+    print(f"[heal] student: {_num_experts(student.config)} experts/layer, top-{student.config.num_experts_per_tok}, "
+          f"norm_topk_prob={getattr(layer0, 'norm_topk_prob', True)} (config: {getattr(student.config, 'norm_topk_prob', True)}); "
           f"loss={loss_mode}; loaded in {time.time() - t0:.0f}s", flush=True)
 
-    mods = add_trainable(student, groups, args.lora_rank)
+    mods = add_trainable(student, groups, args.lora_rank, qmeta=qmeta, keep_map=keep_map)
     params = trainable_params(mods)
     n_params = sum(p.numel() for p in params)
     print(f"[heal] training {groups}: {len(mods)} tensors, {n_params / 1e6:.2f}M params", flush=True)
@@ -440,7 +563,7 @@ def heal(args) -> dict:
     diag_seqs = val or train_eval[:4]
     router_before = router_w0 = topk0 = None
     if "router" in groups and diag_seqs:
-        router_w0 = {k: m.weight.detach().cpu().clone() for k, m in mods.items() if k.endswith(".mlp.gate.weight")}
+        router_w0 = {k: m.weight.detach().cpu().clone() for k, m in mods.items() if k.endswith(".gate.weight")}
         router_before, topk0 = router_stats(student, diag_seqs)
 
     t1 = time.time()
@@ -529,7 +652,7 @@ def main(argv=None):
     ap.add_argument("--calib", nargs="+", required=True, help="calibration jsonl(s) with prompt/output token ids")
     ap.add_argument("--loss", default="kl", choices=["kl", "ce"],
                     help="kl = KL(teacher||student) distillation; ce = next-token cross-entropy SFT (no teacher)")
-    ap.add_argument("--train", default="router", help="comma list of: router, attn, experts")
+    ap.add_argument("--train", default="router", help="comma list of: router, attn, experts, scales, norms")
     ap.add_argument("--lora-rank", type=int, default=16)
     ap.add_argument("--steps", type=int, default=200)
     ap.add_argument("--lr", type=float, default=1e-4)

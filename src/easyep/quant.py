@@ -40,19 +40,27 @@ def model_spec(cfg: dict | object | None = None) -> tuple[int, int, int, int]:
     g = cfg.get if isinstance(cfg, dict) else lambda k, d=None: getattr(cfg, k, d)
     d = int(g("hidden_size"))
     layers = int(g("num_hidden_layers"))
-    n_exp = int(g("num_experts") or g("num_local_experts"))
+    dense_k = int(g("first_k_dense_replace") or 0)
+    moe_layers = layers - dense_k
+    n_exp = int(g("num_experts") or g("num_local_experts") or g("n_routed_experts"))
     head_dim = int(g("head_dim") or (d // int(g("num_attention_heads"))))
     q_dim = int(g("num_attention_heads")) * head_dim
     kv_dim = int(g("num_key_value_heads")) * head_dim
     moe_i = int(g("moe_intermediate_size") or g("intermediate_size"))
+    shared_i = int(g("shared_expert_intermediate_size") or 0)
+    n_shared = int(g("n_shared_experts") or 0)
+    dense_i = int(g("intermediate_size") or moe_i)
     vocab = int(g("vocab_size"))
     tied = bool(g("tie_word_embeddings", False))
     exp_p = 3 * d * moe_i
+    shared_p = moe_layers * (3 * d * shared_i + d) if shared_i > 0 else (moe_layers * 3 * d * moe_i * n_shared if n_shared > 0 else 0)
+    dense_p = dense_k * 3 * d * dense_i
     non_exp_p = (layers * (2 * d * q_dim + 2 * d * kv_dim)
                  + (1 if tied else 2) * vocab * d
-                 + layers * n_exp * d
+                 + moe_layers * n_exp * d
+                 + shared_p + dense_p
                  + layers * 2 * d + d)
-    return layers, n_exp, exp_p, non_exp_p
+    return moe_layers, n_exp, exp_p, non_exp_p
 
 
 def bits_per_weight(bits: int, group: int = 128) -> float:
@@ -69,11 +77,17 @@ def model_bytes(bits: dict[int, list[int]] | None = None, keep: dict[int, list[i
     experts not in keep[l] cost nothing."""
     n_layers, n_exp, exp_params, non_exp_params = model_spec(cfg)
     total = non_exp_params * bits_per_weight(non_expert_bits, group) / 8
-    layers = sorted(bits) if bits is not None else sorted(keep) if keep is not None else range(n_layers)
+    dense_k = int((cfg.get("first_k_dense_replace") if isinstance(cfg, dict) else getattr(cfg, "first_k_dense_replace", 0)) or 0) if cfg is not None else 0
+    if keep is not None:
+        layers = sorted(keep)
+    elif bits is not None:
+        layers = sorted(bits)
+    else:
+        layers = list(range(dense_k, dense_k + n_layers))
     for l in layers:
         kept = keep[l] if keep is not None else range(len(bits[l]) if bits is not None else n_exp)
         for e in kept:
-            b = bits[l][e] if bits is not None else uniform
+            b = bits[l][e] if (bits is not None and l in bits) else uniform
             total += exp_params * bits_per_weight(b, group) / 8
     return total
 
@@ -135,7 +149,8 @@ def main():
         bits, group = load_alloc(args.alloc)
     else:
         cfg = json.load(open(resolve(args.model) / "config.json"))
-        bits, group = uniform_alloc(args.bits, cfg["num_hidden_layers"], cfg["num_experts"]), args.group
+        n_exp = int(cfg.get("num_experts") or cfg.get("num_local_experts") or cfg["n_routed_experts"])
+        bits, group = uniform_alloc(args.bits, cfg["num_hidden_layers"], n_exp), args.group
     quantize_checkpoint(args.model, args.out, bits, keep, group)
 
 
