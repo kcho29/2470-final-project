@@ -1194,6 +1194,64 @@ def plot_small_models_summary(roots: dict[str, Path], out: Path) -> None:
     _save(fig, out, "small_models_compression")
 
 
+def plot_main_comparison(roots: dict[str, Path], out: Path) -> None:
+    """Headline figure: full model vs. EASY-EP (pruning only) vs. our pipeline, same experts kept, 5 models."""
+    rows = [
+        # (label, arch, benches, experts kept by both EASY-EP and ours)
+        ("Qwen3-30B\nmath (AIME/HMMT)", "q30b", ["aime24", "aime25", "hmmt25"], 64),
+        ("OLMoE-1B-7B\nmath (GSM8K)", "olmoe", ["gsm8k"], 48),
+        ("Moonlight-16B\nmath (GSM8K)", "moonlight", ["gsm8k"], 48),
+        ("DeepSeek-V2-Lite\nmath (GSM8K)", "dsv2lite", ["gsm8k"], 48),
+        ("Mixtral-8x7B\nmath (GSM8K)", "mixtral", ["gsm8k"], 6),
+    ]
+    series = [
+        ("Full model", BLUE, lambda k: "full"),
+        ("EASY-EP (pruning only)", ORANGE, lambda k: f"math_easyep_k{k}"),
+        ("Our method (prune + 3-bit + router fix)", GREEN, lambda k: f"math_easyep_k{k}_g3-math-160k_heal-router-200"),
+    ]
+    data = []
+    for label, arch, benches, k in rows:
+        pts = [_point(roots[arch], tag_fn(k), arch, benches) for _, _, tag_fn in series]
+        if any(p is None for p in pts):
+            print(f"[viz_cross] main_comparison: skipping {arch} (missing summaries)")
+            continue
+        data.append((label, pts))
+    if not data:
+        return
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15.5, 5.4))
+    x = np.arange(len(data))
+    w = 0.26
+    for si, (name, color, _) in enumerate(series):
+        off = (si - 1) * w
+        acc_pct = [pts[si]["acc"] / pts[0]["acc"] * 100 for _, pts in data]
+        size_pct = [pts[si]["gb"] / pts[0]["gb"] * 100 for _, pts in data]
+        b1 = ax1.bar(x + off, acc_pct, w, color=color, label=name, zorder=3)
+        b2 = ax2.bar(x + off, size_pct, w, color=color, label=name, zorder=3)
+        for bar, (_, pts) in zip(b1, data):
+            ax1.text(bar.get_x() + w / 2, bar.get_height() + 1.2, f"{pts[si]['acc']:.1f}",
+                     ha="center", va="bottom", fontsize=7.4, color=DARK)
+        for bar, (_, pts) in zip(b2, data):
+            ax2.text(bar.get_x() + w / 2, bar.get_height() + 1.2, f"{pts[si]['gb']:.1f}",
+                     ha="center", va="bottom", fontsize=7.4, color=DARK)
+    for ax in (ax1, ax2):
+        ax.set_xticks(x)
+        ax.set_xticklabels([lab for lab, _ in data], fontsize=9)
+        ax.set_ylim(0, 118)
+        ax.axhline(100, color=GRAY, linestyle="--", linewidth=1.0, zorder=2)
+        _soft_grid(ax)
+    ax1.set_ylabel("Accuracy (% of full model)")
+    ax1.set_title("Accuracy: our method stays close to EASY-EP (labels = raw accuracy)")
+    ax2.set_ylabel("Model size (% of full model)")
+    ratios = [pts[1]["gb"] / pts[2]["gb"] for _, pts in data]
+    ax2.set_title(f"Size: our method is {min(ratios):.1f}-{max(ratios):.1f}x smaller than EASY-EP (labels = GB)")
+    handles, labels = ax1.get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper center", ncol=3, bbox_to_anchor=(0.5, 0.95), fontsize=9.5)
+    fig.suptitle("Full model vs. EASY-EP vs. our method (same experts kept by both compressed models)", fontsize=13, y=1.0)
+    fig.tight_layout(rect=(0, 0, 1, 0.9))
+    _save(fig, out, "main_comparison")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--eval30", default="runs/eval")
@@ -1223,6 +1281,7 @@ def main() -> None:
     plot_ood_coding_cliff(roots, out)
     plot_router_arch_ab(roots, out)
     plot_small_models_summary(roots, out)
+    plot_main_comparison(roots, out)
 
 
 if __name__ == "__main__":

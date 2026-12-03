@@ -1194,3 +1194,22 @@ Auditing the raw `.jsonl` outputs on MedQA ($n=1,273$) reveals that the apparent
 4. **Teacher-free CE runs:** CE optimizes cross-entropy rather than teacher KL, so its logged validation loss (`0.095` on Moonlight `gating_k32+CE`, `0.418` on DSV2-Lite `gating_k32+CE`) is on a different scale and cannot share a KL cutoff.
 5. **Scale-QAT:** Optimizing scales/attention/norms can lower `val_kl_after` slightly while regressing test accuracy in healthy regimes (e.g., Qwen3-30B `k48_g3`: `0.060 → 0.055` KL with `61.4% → 57.8%` M3; Moonlight `k32_g3`: `0.026 → 0.023` KL with `79.2% → 77.8%` GSM8K).
 6. **5-seq validation-selection optimism:** Healing selects the best checkpoint across periodic evals on only `n_val = 5` held-out calibration sequences, introducing downward selection bias in reported `val_kl_after` (strongest when training more parameters under Scale-QAT).
+
+---
+
+## 2026-12-03 evening: code-domain router healing on gating (Qwen3-30B) + README reframing
+
+**`code_gating_k64_heal-router-200`** (Qwen3-30B, 64/128 experts chosen by gating on `lcb_v3`, router-only KL heal, 200 steps; `val_kl 0.239 → 0.068`; n=1, HumanEval N=164 / MBPP N=257):
+
+| config (Qwen3-30B, code, 32.1 GB bf16) | HumanEval | MBPP | trunc (HE / MBPP) | mean tokens (HE / MBPP) |
+|---|---:|---:|---|---|
+| `full` (61.1 GB) | 92.1 | 82.9 | 3.7% / 1.9% | 3,434 / 2,836 |
+| `code_gating_k64` | 68.9 | 20.2 | 32.3% / 82.9% | 6,805 / 13,684 |
+| **`code_gating_k64` + heal router** | **81.7** (+12.8) | **65.8** (+45.6) | 11.0% / 8.2% | 4,585 / 3,825 |
+| `code_easyep_k64` (unhealed) | 88.4 | 83.3 | 10.4% / 5.1% | 4,062 / 3,066 |
+
+- Replicates the routing-collapse pattern in a fourth domain: router-only healing cuts MBPP truncation from 83% to 8% and recovers +45.6 pts.
+- Unlike math k64 (healed gating within ~2 pts of EASY-EP), a gap remains on code: −6.7 HumanEval, −17.5 MBPP vs unhealed EASY-EP. Expert selection matters more on code than on math at the same pruning level.
+- No paired test yet (per-problem `.jsonl` lives on Oscar).
+
+**Docs:** README restructured around full vs EASY-EP vs ours (same experts kept); gating/frequency/random moved to an appendix. New figure `figs/main_comparison.{png,pdf}` (`viz_cross.plot_main_comparison`, 5 models, EASY-EP is 3.5–4.3× larger than ours at matched experts). Clarified that every step uses the same calibration set as pruning (25 problems for Qwen; 120–300 short solutions for the smaller models; exception: medical 160k GPTQ used 100 MedQA demos). Comparison against official quantized releases (e.g. developer 4-bit/8-bit checkpoints) is still TODO. Qwen3-235B Stage 3C (`math_easyep_k48_g3-math-160k_heal-router-200`) has no results yet.
