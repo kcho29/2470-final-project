@@ -2,184 +2,199 @@
 
 *Last updated: 2026-12-03*
 
-This guide walks through **everything built, discovered, qualified, and ruled out** across all **6 MoE architectures / 5 labs / 4 domains**, so you can jump straight into writing the paper, building slides, or running follow-up analyses without overclaiming.
+This is the detailed companion to the [`README.md`](../README.md). It has the same story with exact config tags and numbers, so you can write the paper or build slides without overclaiming. Every number here comes from `runs/**/*.summary.json`, `easyep_heal.json`, or [`runs/FINDINGS.md`](../runs/FINDINGS.md), which also has the paired bootstrap p-values.
 
-> Also see:
-> - [`README.md`](../README.md) — full narrative summary, per-checkpoint headline tables, and limitations.
-> - [`docs/SAMPLE_OUTPUTS.md`](SAMPLE_OUTPUTS.md) — curated qualitative outputs across all 6 models (in-domain + OOD).
-> - [`docs/ARCHITECTURE_GUIDE.md`](ARCHITECTURE_GUIDE.md) — codebase & mathematical reference.
-> - [`runs/FINDINGS.md`](../runs/FINDINGS.md) — complete numerical tables & paired bootstrap $p$-values.
+> Also see [`docs/SAMPLE_OUTPUTS.md`](SAMPLE_OUTPUTS.md) for example outputs and [`docs/ARCHITECTURE_GUIDE.md`](ARCHITECTURE_GUIDE.md) for the code and math.
 
 ---
 
-## The Research Arc (6 Acts)
+## How to present this work
+
+- **Headline comparison: full model vs. EASY-EP vs. our method.** EASY-EP is the published domain-pruning baseline. "Our method" keeps the **same experts** as EASY-EP, then applies domain-calibrated 3-bit GPTQ and router-only healing. Keep the main story to these three.
+- **Gating / Frequency / Random are appendix material.** They are the evidence for *why* the router fix is needed (routing collapse vs. capacity loss), not a headline comparison.
+- **Same data for every step.** Choosing experts, GPTQ and router healing all use the same calibration set: the full model's own worked solutions to domain problems. There is no extra training data.
+
+  | Models | Calibration set (shared by all steps) | Heal split |
+  |---|---|---|
+  | Qwen3-30B, Qwen3-235B | 25 problems (AIME 2023 / GPQA-Main minus Diamond / MedQA train / LiveCodeBench v3) | 20 train / 5 val |
+  | OLMoE-1B-7B | GSM8K train (math); MedQA train (medical) | e.g. 240 / 60 |
+  | Moonlight-16B, DeepSeek-V2-Lite | GSM8K train (math); MBPP train, 120 (code) | e.g. 96 / 24 |
+  | Mixtral-8x7B | GSM8K train (math) | 160 / 40 |
+
+  **One exception:** `medical_easyep_k64_g3-medical-160k` used 100 MedQA demos for GPTQ, because 25 short medical answers give only 57k tokens. The 25-demo version (`…-medical-57k`) scores 83.0%.
+- **Not yet compared:** official quantized releases (e.g. the developers' own 4-bit/8-bit checkpoints). Our quantize-only baselines are our own RTN/GPTQ of the full model. Present this as future work.
 
 ```mermaid
 flowchart TD
-    A["Act 1: Routing Collapse vs. Capacity Loss<br/>EASY-EP on Qwen3-30B + Router Healing (0.03% params)<br/>+ Qwen3-235B (K*=48) Capacity-Cliff Boundary"] --> B["Act 2: Mixed Precision (errn) & Domain GPTQ × Heal<br/>Goal B errn (+1.07 pooled, z=3.37; Med 84.6%)<br/>2×2 GPTQ × Heal synergy at 8.8 GB (+4.9 Math, +3.8 Sci)"]
-    B --> C["Act 3: Cross-Architecture Trade-offs (6 MoEs / 5 Labs)<br/>Expert count & active fraction govern prune vs. quantize<br/>(Qwen3-30B, OLMoE, Moonlight, DSV2-Lite, Mixtral)"]
-    B --> D["Act 4: Targeted Scale-QAT (0 Extra Bytes)<br/>Rescues degraded configs (+6 to +16 pts)<br/>Slightly regresses on already-healthy configs"]
-    B --> E["Act 5: Specialization Cost & OOD Coding Drop<br/>30B: 92.1% -> 0.6–1.8% OOD -> 88–92% In-Domain<br/>Moonlight/DSV2-Lite OOD differences (confounded)"]
-    B --> F["Act 6: Within-Model Post-Heal KL Diagnostic<br/>Strong rank signal for router-only KL healing<br/>(Not a universal cutoff; explicit counterexamples)"]
+    A["Act 1: Headline<br/>Full vs. EASY-EP vs. ours (same experts)<br/>5 models: ours is 3.5–4.3× smaller than EASY-EP"] --> B["Act 2: Why each step matters<br/>2×2 GPTQ × heal synergy (+4.9 math, +3.8 science)<br/>domain calibration; errn mixed precision"]
+    A --> C["Act 3: Cross-architecture<br/>prune-vs-quantize depends on expert count"]
+    A --> D["Act 4: Qwen3-235B<br/>470 → 185 GB, router fix within 2.2 pts"]
+    A --> E["Act 5: Specialization cost<br/>OOD coding drop"]
+    A -.-> F["Appendix A: Why pruned models break<br/>Gating / Frequency / Random + router healing"]
+    A -.-> G["Appendix B: Scale-QAT, KL diagnostic,<br/>TV screen, negative results"]
 ```
 
 ---
 
-## Act 1 — Lead Finding: Routing Collapse vs. Capacity Loss (and the 235B Boundary)
+## Act 1: Full vs. EASY-EP vs. our method
 
-### Clean Reproduction of EASY-EP (Qwen3-30B-A3B)
+![Full model vs. EASY-EP vs. our method across five MoE models](../figs/main_comparison.png)
 
-The EASY-EP paper ([arXiv 2504.06792](https://arxiv.org/abs/2504.06792)) scores each routed expert $j$ in layer $\ell$ on 25 domain demos via:
-$$\text{score}(\ell, j) = \sum_{t} g_{t,j} \cdot \|e_{t,j}\|_2 \cdot \bigl(1 - \cos(h_t, h_t + \text{MoE}(h_t))\bigr)$$
+`viz_cross.plot_main_comparison`. Math, same experts kept by EASY-EP and ours:
 
-* **Zero eval leakage:** Math calibrates on AIME 2023 → evaluates on AIME 2024/25 + HMMT 2025; Science calibrates on GPQA-Main *minus* Diamond → evaluates on GPQA-Diamond; Medical calibrates on MedQA train → evaluates on MedQA test.
-* **At 50% pruning (`k=64`, 32.1 GB vs. 61.1 GB full):** EASY-EP preserves accuracy across all 3 domains (**62.2%** vs. 67.6% Math; **63.0%** vs. 63.3% Science; **84.7%** vs. 86.6% Medical), while `gating` and `frequency` collapse on Math (**3.5%**, 100% looping to 32K tokens).
+| Model | Full | EASY-EP (pruning only) | Ours (`…_g3-math-160k_heal-router-200`) |
+|---|---|---|---|
+| Qwen3-30B, AIME24/25+HMMT25 mean | 67.6% · 61.1 GB | `math_easyep_k64` 62.2% · 32.1 GB | **64.6% · 8.8 GB** |
+| OLMoE-1B-7B, GSM8K | 66.2% · 13.8 GB | `math_easyep_k48` 61.6% · 10.6 GB | **61.4% · 2.9 GB** |
+| Moonlight-16B, GSM8K | 83.8% · 31.8 GB | `math_easyep_k48` 83.5% · 24.6 GB | **81.5% · 7.1 GB** |
+| DeepSeek-V2-Lite, GSM8K | 69.6% · 31.3 GB | `math_easyep_k48` 62.1% · 24.1 GB | **61.5% · 6.6 GB** |
+| Mixtral-8x7B, GSM8K | 78.1% · 94.1 GB | `math_easyep_k6` 76.2% · 71.4 GB | **74.1% · 16.5 GB** |
 
-![Methods at k=64 across Math, Science, and Medical](../figs/methods_at_k64.png)
-![Accuracy vs experts kept on Math](../figs/acc_vs_experts.png)
+**How to say it:** ours is 3.5–4.3× smaller than EASY-EP and within 0.2–2.1 points of its accuracy. On Qwen3-30B it is also 2.4 points more accurate. Don't claim ours beats EASY-EP on accuracy in general: it is slightly lower on 4 of 5 models.
 
-### Why Pruned MoEs Collapse: Routing Miscalibration First, Capacity Loss Later (H-sel)
+**Qwen3-30B in all four domains** (8.8 GB vs. EASY-EP 32.1 GB):
 
-Freezing all experts and updating **only the 48 router matrices** (4.7M parameters = **0.03% of the model**, 20 demos, ~20 min on 1 GPU) using KL distillation or **teacher-free CE (`--loss ce`)**:
+| Domain | Full | EASY-EP `k64` | Ours |
+|---|---:|---:|---:|
+| Math (AIME/HMMT mean) | 67.6 | 62.2 | **64.6** |
+| Science (GPQA-D) | 63.3 | 63.0 | **63.4** |
+| Medical (MedQA) | 86.6 | 84.7 | 83.7 (100-demo GPTQ) / 84.6 (`k64·errn`) |
+| Code (HumanEval / MBPP) | 92.1 / 82.9 | 88.4 / 83.3 | 87.8 / 76.7 (router heal); 92.1 / 78.2 (Scale-QAT) |
 
-* **Qwen3-30B Math `k=64`:** `gating` jumps **3.5% → 61.4%** (+57.9 pts, $p<0.001$) and `frequency` jumps **3.5% → 62.5%** (+59.0 pts) — within 1–2 pts of healed `EASY-EP` (**63.6%**).
-* **Qwen3-30B Math `k=48` (62.5% pruned):** `EASY-EP` jumps **35.7% → 63.3%** (+27.6 pts, $p<0.001$).
-* **Controls:** `random k64 + heal` stays at **0.0%**; `EASY-EP k32 + heal` plateaus at **27.2%** (true capacity loss).
-* **Mechanism (`router_diag`):** Surgical **~3.0–3.8%** router weight delta flipping 5–15% of top-8 assignments, eliminating 32K-token repetition loops (3–4× shorter outputs).
-* **Replications & Teacher-Free CE:** Replicates on Science GPQA-D (`gating` 58.0% → 60.1%, `frequency` 55.9% → 60.6%, cutting 93–97% looping by 3.6–3.9×), and on OLMoE (`k32`), Moonlight (`k32`), and DeepSeek-V2-Lite (`k32`). Teacher-free CE (`--loss ce`) retains **92–97%** of the KL gain with zero teacher memory.
+At 48 experts, EASY-EP alone collapses (`math_easyep_k48`, 35.7%, 24.8 GB), while ours with the same experts scores 61.4% at 7.4 GB.
 
-![Router Healing closes the selection gap at k64 and rescues k48](../figs/healsel_math.png)
-
-### The Qwen3-235B-A22B (`K*=48`, 62.5% Pruned) Capacity-Cliff Boundary
-
-Scaling 8× to **Qwen3-235B-A22B** (94L × 128 experts, 470.2 GB → ~185 GB at `k=48`) marks where expert selection matters decisively again:
-
-* **Math (`K*=48`):** `EASY-EP` keeps **69.4% → 71.1%** healed (vs. 73.3% full; AIME24 81.7%, AIME25 78.3%, HMMT25 53.3%), whereas **all 4 naive controls remain at 0.0%** (`gating`, `gating+KL`, `gating+CE`, `frequency+KL`, `val_kl_after` 0.587–0.929). (Coarse Mixtral `gating k6/k4` ± KL/CE also stays at **0.0–0.2%**.)
-* **Medical (`K*=48` — critical strict vs. lenient audit):** Do **not** cite a "+31.4 pt clinical accuracy jump." Auditing the raw `.jsonl` responses showed unhealed `medical_easyep_k48` scored **59.0% strict / 87.5% lenient** because **401 of 1,273 responses emitted `boxed{X}` missing the leading backslash `\`**. Router healing (**90.4%** strict & lenient, **0** missing backslashes) fixes all 401 formatting errors and adds a genuine **+2.9 pts** lenient clinical gain (within 0.8 pts of 470 GB full 91.2%), consistent with its modest validation KL shift (`0.117 → 0.098`).
-
----
-
-## Act 2 — Goal B (`errn` Mixed Precision) & 2×2 Domain GPTQ × Router Healing Synergy
-
-### Goal B: Error-Guided Mixed-Precision Bit Allocation (`errn`)
-
-* **12 matched-memory pairs (3 domains × `k64/k80/k96/full`):** Per-layer normalized error allocation (`errn`) beats uniform 3-bit RTN by **`+1.07 ± 0.62` pooled ($z=3.37$, positive in 10 of 12 pairs)** — e.g., `k80·errn` (10.2 GB) reaches **64.7%** Math (+3.9, $p=0.01$), **63.0%** Science, and **85.7%** Medical.
-* **~3.5-bit vs. uniform 4-bit (9 pairs):** `errn` matches or beats uniform 4-bit while saving 0.9–1.9 GB (**`+0.56 ± 0.58`, $z=1.9$**).
-* **Medical 8.8 GB highlight & domain specificity:** `medical_easyep_k64 · errn` (**84.6%**) is statistically indistinguishable from 32.1 GB bf16 `k64` (**84.7%**, $p=1.0$) and beats wrong-domain math-calibrated `errn` (**73.2%**) by **+11.4 pts ($p=3\times 10^{-23}$)**.
-* *Caveat:* `errn` degrades near the 2-bit floor and loops on fragile `math k64 @ 8.8 GB` (`56.8%` vs. `59.7%` RTN).
-
-### 2×2 Domain GPTQ × Router Healing Synergy (8.8 GB, 6.9× Smaller)
-
-* **Calibration domain matters:** Generic WikiText-2 GPTQ underperforms RTN (−0.65 pooled), whereas **domain-calibrated GPTQ** beats WikiText-2 by **+2.4 pts ($z=3.69$)**.
-* **Replicated 2×2 Synergy at 8.8 GB:** Neither GPTQ alone (+0.6 Math, −0.1 Science) nor router healing alone (+2.1 Math, +2.0 Science) matches the combined pipeline: **+4.9 pts on Math** (`59.7% → 64.6%`, $p=0.003$) and **+3.8 pts on Science** (`59.6% → 63.4%`, $p=0.010$). On Medical `k64`, GPTQ+Heal (`83.0%` at 57k / `83.7%` at 160k) does not beat RTN (`83.1%`) because medical RTN only lost 1.6 pts and wasn't looping; `errn` (**84.6%**) stays best.
-* **No overfitting off-domain:** Healing `math k64` on 20 AIME 2023 demos improves MATH-500 (`89.6% → 95.6%`), GSM8K (`92.5% → 93.6%`), and off-domain GPQA-D (`46.3% → 48.5%`, 5× less truncation) and MedQA (`20.4% → 24.7%`).
-
-![Domain-calibrated GPTQ vs WikiText and RTN across domains](../figs/gptq_domains.png)
-![Accuracy vs Memory Pareto Frontier across Math, Science, and Medical](../figs/frontier.png)
+![Ours vs. EASY-EP on Qwen3-30B](../figs/slides/slide3_ours_vs_easyep.png)
+![Smallest model that keeps ≥95% of full math accuracy](../figs/slides/slide8_min_memory_95pct.png)
+![Accuracy vs. size on AIME 2024](../figs/slides/slide7_accuracy_vs_size.png)
 
 ---
 
-## Act 3 — Cross-Architecture Trade-offs Across 6 MoEs (5 Labs)
+## Act 2: Why each step matters
 
-The routing-healing and domain-GPTQ pattern holds across architectures, with **model-dependent prune-vs-quantize trade-offs** governed by expert count and active fraction (avoid claiming uniform "5×–8.8×" compression across models):
+**2×2 at 8.8 GB (Qwen3-30B `k64`, 3-bit)**, replicated in two domains:
 
-* **Qwen3-30B (128 exp, 6.25% active):** Pruning + 3-bit GPTQ + heal (`8.80 GB`, **64.6%** M3) genuinely beats quantizing the whole model to 3-bit (`14.5 GB`, 64.0% RTN / 65.1% GPTQ).
-* **OLMoE-1B-7B (64 exp, 12.5% active, 13.84 GB):** Pruning buys a modest extra step over quantizing alone: `k48_g3 + heal` (**2.85 GB**, **61.4%** GSM8K / 18.0% MATH-500, `+8.9` over `k48_q3` RTN, $p<0.0001$) vs. `full_g3 + heal` (**3.49 GB**, **63.3%** / 18.6%). Pruning 50% (`k32`) already hits capacity loss (35.0% → 45.9% healed).
-* **Mixtral-8x7B (8 exp, 25% active, 94.12 GB):** Quantizing alone (`full_g3 + heal`, **20.96 GB**, **78.4%** GSM8K) is **statistically indistinguishable from 94.1 GB full (`78.1%`, $p=0.84$)** and is the strongest point on the curve (**+18.5** over `full_q3` RTN, $p<0.0001$). Pruning to `k6_g3 + heal` (**16.52 GB**, **74.1%**, `+16.1` over RTN, $p<0.0001$) saves 4.4 GB at a ~4-pt cost. All `gating k6/k4` (± KL/CE) collapse to **0.0–0.2%**.
-* **Moonlight-16B (sigmoid + 2 shared, 31.85 GB) vs. DeepSeek-V2-Lite (unnormalized softmax + 2 shared, 31.34 GB):** At matched 64-expert / 2-shared-expert / MLA geometry, Moonlight absorbs `k32` smoothly (`83.8% → 80.1% → 84.0%` healed; `k32_g3+heal` **79.2%** at **5.67 GB**), while DeepSeek-V2-Lite drops sharply at `k32` (`69.6% → 19.9% → 43.1%` healed; `k32_q3` RTN 3.3%). *(Note: pretraining recipes also differ across the two models.)*
+| | RTN | Domain GPTQ | RTN + heal | **GPTQ + heal** | GPTQ + heal vs. RTN |
+|---|---:|---:|---:|---:|---|
+| Math (AIME/HMMT) | 59.7 | 60.3 | 61.8 | **64.6** | +4.9 (p=0.003) |
+| Science (GPQA-D) | 59.6 | 59.5 | 61.6 | **63.4** | +3.8 (p=0.010) |
+| Medical (MedQA) | 83.1 | — | — | 83.0 (57k) / 83.7 (160k) | n.s.; `errn` 84.6 is best |
 
-![Small MoE compression accuracy, weight footprint, and consumer-GPU runtime VRAM fit](../figs/small_models_compression.png)
-![Accuracy vs Model Size across all 6 MoE architectures](../figs/frontier_6models_grid.png)
-![OLMoE-1B-7B 2D Frontier and Heatmap](../figs/olmoe_2d_frontier.png)
-![Router Architecture comparison across all 6 MoEs](../figs/router_arch_ab.png)
+Medical didn't replicate because RTN only lost 1.6 points there and wasn't looping.
 
----
+**Domain calibration matters.** On the full 3-bit model (14.5 GB), WikiText-2 GPTQ is worse than RTN (−0.65 pooled), while domain GPTQ beats WikiText-2 by +2.4 (z=3.69).
 
-## Act 4 — Targeted Scale-QAT: Rescues Degraded Configs, Regresses Slightly on Healthy Ones
+**Mixed precision (`errn`, goal B).** At matched memory, `errn` beats uniform 3-bit RTN by +1.07 ± 0.62 pooled over 12 pairs (z=3.37, 10/12 positive). At ~3.5 bits it matches uniform 4-bit while saving 0.9–1.9 GB (+0.56 ± 0.58, z=1.9). Medical `k64·errn` at 8.8 GB (84.6%) equals bf16 `k64` (84.7%, p=1.0) and beats wrong-domain math stats by +11.4 (p=3e-23). Caveats: it doesn't help near 2 bits, and it loops on math `k64` at 8.8 GB (56.8 vs. 59.7 RTN).
 
-**Scale-QAT** (`QuantScaleLinear`: frozen $b$-bit integer codes + trainable `fp16` group scales in log-multiplier space + router, attention LoRA, norms → **0 extra storage bytes**) is a **targeted rescue**, not a universal upgrade:
+**No overfitting to 20 AIME 2023 demos.** The math pipeline at 8.8 GB, vs. `k64_q3`: MATH-500 89.6 → 95.6, GSM8K 92.5 → 93.6, off-domain GPQA-D 46.3 → 48.5.
 
-* **Large gains on badly degraded configs:**
-  * `OLMoE k32_g3` (2.22 GB): **34.6% → 49.3%** (**+14.6 pts**, $p<0.0001$).
-  * `OLMoE k40_2stage` (2.54 GB): **52.2% → 58.3%** (**+6.1 pts**, $p=0.0001$).
-  * `DeepSeek-V2-Lite k32_g3` (5.17 GB): **37.9% → 53.5%** (**+15.6 pts**, $p<0.0001$).
-* **Slight regressions on already-healthy configs:**
-
-| Config | Metric | Router-Only Heal | + Scale-QAT | Delta ($p$) |
-|---|---|---:|---:|---|
-| `Qwen3-30B k48_g3` | Math M3 | **61.4%** | 57.8% | −3.6 pts |
-| `OLMoE k48_g3` | GSM8K | **61.4%** | 60.0% | −1.4 pts ($p=0.32$) |
-| `Mixtral k6_g3` | GSM8K | **74.1%** | 72.9% | −1.2 pts ($p=0.37$) |
-| `Moonlight k32_g3` | GSM8K | **79.2%** | 77.8% | −1.4 pts ($p=0.26$) |
-
-* **Honest Qwen3-30B notes:**
-  * 2-bit `math_easyep_k64_g2 + Scale-QAT` (**6.96 GB**, **40.0%** M3, 37.5% AIME24 truncation) is outperformed by 3-bit `math_easyep_k48_g3 + heal` at nearly the same size (**7.36 GB**, **61.4%** M3) — do not compare against 2-bit `full_q2` RTN as a strawman.
-  * Coding `code_easyep_k64_g3 + Scale-QAT` (**8.80 GB**, **92.1% HumanEval / 78.2% MBPP**) is within noise of matched-size RTN (`87.8% / 82.5%`, $p=0.14$ / $p=0.11$) and full (`92.1% / 82.9%`, $p=1.0$ / $p=0.12$).
-
-![Scale-QAT recovery on degraded configs at matched storage bytes](../figs/scale_qat_breakthrough.png)
+![2×2 ablation](../figs/slides/slide5_ablation_8gb.png)
+![Domain vs. generic GPTQ](../figs/gptq_domains.png)
+![Matched 8.8 GB on five benchmarks](../figs/slides/slide4_matched_8gb_vs_easyep.png)
 
 ---
 
-## Act 5 — Specialization Cost: OOD Coding Drop & Confounded Cross-Model Differences
+## Act 3: Cross-architecture trade-offs
 
-Domain-specialized MoE compression only makes sense when the deployment domain is narrow and known in advance:
+The pattern generalizes, but the best prune-vs-quantize point depends on how many experts a model has. Don't claim a uniform "5–8×".
 
-* **Qwen3-30B:** Full **92.1% HumanEval / 82.9% MBPP** → OOD Math (`k64`, `k64_g3+heal`) & OOD Mix (`k64`) collapse to **0.6–1.8% / 0.0%** (44–46% truncation; writing math prose instead of Python `return`; see [`SAMPLE_OUTPUTS.md`](SAMPLE_OUTPUTS.md)) → In-domain `lcb_v3` calibration restores **88–92% HumanEval / 78–83% MBPP** across 8.8–32.1 GB.
-* **Moonlight-16B & DeepSeek-V2-Lite (strictly per-checkpoint numbers):**
-  * **Moonlight (7.09 GB):** OOD math-compressed `k48_g3 + heal` retains **55.5% HE / 47.1% MBPP** (`+Scale-QAT`: **51.2% / 44.0%**); in-domain `code_easyep_k48_g3 + Scale-QAT` reaches **65.9% HE / 61.5% MBPP** (full: 74.4% / 65.4%).
-  * **DeepSeek-V2-Lite (6.58 GB):** OOD math-compressed `k48_g3 + heal` drops sharply from **55.5% → 18.9% HE** and **43.6% → 14.4% MBPP**; in-domain code calibration recovers **+23.2 pts HE** ($p<0.0001$): **`code_easyep_k48_g3 + heal` = 42.1% HE / 33.1% MBPP**, and **`code_easyep_k48_g3 + Scale-QAT` = 39.6% HE / 37.0% MBPP**. *(Never mix 42.1% from router-heal with 37.0% from Scale-QAT!)*
-* **Treat shared-expert cushioning as an observation with confounds, not a proven principle:** Qwen3-30B is a long-chain thinking model (~4K tokens, truncating on 44–46% of OOD coding prompts) whereas Moonlight and DeepSeek-V2-Lite emit short chat completions; pruning fractions also differ (`k64/128` = 50% vs. `k48/64` = 25% — at 50% pruned `k32`, OOD HE drops to 34.1% on Moonlight and 4.3% on DSV2-Lite); and DeepSeek-V2-Lite still drops sharply despite having 2 shared experts.
+- **Qwen3-30B (128 experts):** pruning half + 3-bit (8.8 GB, 64.6) beats quantizing the full model to 3 bits (14.5 GB, 64.0 RTN / 65.1 GPTQ).
+- **OLMoE (64 experts):** `k48_g3+heal` (2.85 GB, 61.4) vs. `full_g3+heal` (3.49 GB, 63.3): pruning buys a modest extra step. `k32` hits capacity loss (35.0 → 45.9 healed).
+- **Moonlight vs. DeepSeek-V2-Lite (both 64 + 2 shared):** Moonlight absorbs `k32` (80.1 → 84.0 healed); DSV2-Lite doesn't (19.9 → 43.1). Pretraining also differs, so present this as a contrast, not a causal ablation.
+- **Mixtral (8 experts):** quantize-only `full_g3+heal` (20.96 GB, 78.4) equals the full model (78.1, p=0.84) and is the best point. `k6_g3+heal` (16.52 GB, 74.1) saves 4.4 GB for about 4 points.
 
-![Coding performance: OOD Math compression vs In-Domain Code compression across 3 MoE architectures](../figs/ood_coding_cliff.png)
-
----
-
-## Act 6 — Post-Heal Validation KL as a Within-Model Diagnostic (Not a Universal Law)
-
-For **router-only KL healing within a single model and domain**, `val_kl_after` correlates strongly with downstream accuracy retention and quickly flags collapsed configs (e.g., 235B `gating`/`freq` controls at KL 0.587–0.929 → 0.0% vs. `easyep` at 0.051 → 71.1%).
-
-**Caveats to include whenever citing this figure:**
-1. **Within-model rank correlation, not a universal cross-architecture cutoff:** Counterexamples include 2-bit MATH-500 (`Moonlight k48_g2`: 20% retention at KL `0.056`; `Mixtral k6_g2`: 17% at KL `0.061`), Mixtral `k4` (`39%` at KL `0.068`), and OLMoE medical (`82%` at KL `0.541`).
-2. **Objective & parameter-count differences:** Teacher-free CE optimizes a different loss, and Scale-QAT updates many more parameters, decoupling validation KL from downstream accuracy.
-3. **Optimistic absolute values:** Validation KL is computed on the same 5 held-out sequences used for best-step checkpoint selection.
-
-![Qwen3-235B scaling boundary and post-heal validation KL diagnostic across 6 MoEs](../figs/scaling_q235_and_law.png)
+![Small MoE compression and GPU fit](../figs/small_models_compression.png)
+![Accuracy vs. size across 6 models](../figs/frontier_6models_grid.png)
+![OLMoE 2D sweep](../figs/olmoe_2d_frontier.png)
 
 ---
 
-## Ruled-Out Axes (Negative Results), Limitations & Practical Payoff
+## Act 4: Qwen3-235B-A22B
 
-### Negative Results & Phase 2
-1. **Expert Merging (`easyep/merge.py`):** **−28.1 pts** vs. dropping (`7.6%` vs. `35.7%`, $p<0.001$) — Qwen3 experts are near-orthogonal (post-alignment cosine 0.15–0.27).
-2. **Depth / Layer Pruning (`slurm/divdepth.sbatch`):** **~30× higher divergence per byte saved** than expert pruning.
-3. **Self-Speculative Drafting (`easyep/divergence.py`, Phase 2):** High acceptance rates (`figs/acceptance_matrix.png`); cheap TV screening reliably flags collapse and coarse tradeoffs, though it misses fine allocator rankings (<0.01 TV) and long-horizon looping.
+- **Math, `K*=48` (62.5% pruned, ~185 GB):** EASY-EP `k48` 69.4 → **71.1** with router heal (full 73.3; AIME24 81.7, AIME25 78.3, HMMT25 53.3).
+- **Medical:** `medical_easyep_k48` scores 59.0% strict but **87.5% lenient**: 401/1,273 answers wrote `boxed{X}` without the backslash. Router heal gives 90.4% strict and lenient, with 0 formatting errors, for a real gain of +2.9 points (full 91.2). **Do not cite a "+31 point" jump.**
+- **Stage 3C** (`math_easyep_k48_g3-math-160k_heal-router-200`, 3-bit on 235B) has no results yet.
 
-![Phase 2 Self-Speculative Acceptance Matrix](../figs/acceptance_matrix.png)
-
-### Limitations & Practical Payoff
-* **Memory savings, not batch-1 latency:** On an H100 80GB (`runs/speed/`, TP=1, fixed 256→256 tokens), pruned Qwen3-30B runs at **`0.94×` at batch 1** (active experts per token stay top-8). Speedup appears at **batch 8–64 (`1.03–1.43×`)**, plus **3–4× fewer generated tokens** when router healing eliminates 32K-token repetition loops.
-* **Single calibration draw:** Every checkpoint is built once from a single 25-demo split (20 train / 5 val); calibration-sample and healing-seed variance are not yet measured (top future work).
-* **Thinner `n=1` evaluation on newer models:** Qwen3-30B has the deepest multi-sample, multi-domain, 2×2-controlled evidence; Moonlight, DeepSeek-V2-Lite, Mixtral, and OLMoE use `n=1` on GSM8K/MATH-500/HumanEval/MBPP (with paired bootstrap $p$-values reported for key comparisons).
+![Qwen3-235B](../figs/slides/slide9_scaling_235b.png)
 
 ---
 
-## Ready-Made Presentation Figures (`figs/` & `figs/slides/`)
+## Act 5: The cost of specialization
 
-| File | What it shows |
-|---|---|
-| `figs/slides/slide1_pruning_50pct.png` | 50% pruning across Math, Science, Medical (EASY-EP vs. Gating/Freq/Random) |
-| `figs/slides/slide2_router_healing.png` | Before vs. after router healing across k64/k48/k32 on Qwen3-30B |
-| `figs/slides/slide3_ours_vs_easyep.png` | 8.8 GB compressed pipeline vs. 32.1 GB EASY-EP across domains |
-| `figs/slides/slide4_matched_8gb_vs_easyep.png` | Matched-memory (8.8 GB) head-to-head across 5 benchmarks |
-| `figs/slides/slide5_ablation_8gb.png` | 2×2 synergy ablation (RTN vs. GPTQ × No-Heal vs. Heal) |
-| `figs/slides/slide6_low_memory_comparison.png` | Low-memory comparison (8.8 GB vs. 10.8 GB 2-bit RTN) |
-| `figs/slides/slide7_accuracy_vs_size.png` | AIME 2024 accuracy vs. model size (GB) curve |
-| `figs/slides/slide8_min_memory_95pct.png` | Smallest Qwen3-30B math model retaining ≥95% of full accuracy (61.1 → 8.8 GB) |
-| `figs/slides/slide9_scaling_235b.png` | Qwen3-235B scaling boundary at `K*=48` |
-| `figs/small_models_compression.png` | Small & edge MoE compression summary (OLMoE, DSV2-Lite, Moonlight) + consumer-GPU runtime VRAM fit |
-| `figs/frontier_6models_grid.png` | 2×3 Accuracy-vs-Memory Pareto curves across all **6 MoE architectures** |
-| `figs/olmoe_2d_frontier.png` | OLMoE-1B-7B 2D `(k × bits)` Pareto curve, targeted Scale-QAT recovery, and heatmap |
-| `figs/scale_qat_breakthrough.png` | Scale-QAT / 2-Stage gains on degraded configs at matched storage bytes (0 extra bytes) |
-| `figs/ood_coding_cliff.png` | OOD Coding drop vs. In-Domain Code calibration across Qwen3-30B, Moonlight, and DSV2-Lite |
-| `figs/router_arch_ab.png` | Pruning tolerance and router-healing recovery across all 6 MoE models |
-| `figs/scaling_q235_and_law.png` | Qwen3-235B boundary + within-model post-heal validation KL diagnostic ($n=128$, 6 models) |
+- **Qwen3-30B:** full 92.1 HE / 82.9 MBPP. Math- or mix-compressed models drop to 0.6–1.8 / 0.0, writing math prose instead of Python. Code calibration (`lcb_v3`) restores 87.8–92.1 / 76.7–83.3 at 8.8–32.1 GB.
+- **Moonlight (7.09 GB):** math-compressed `k48_g3+heal` keeps 55.5 / 47.1; code-compressed `code_easyep_k48_g3 + Scale-QAT` gets 65.9 / 61.5 (full 74.4 / 65.4).
+- **DeepSeek-V2-Lite (6.58 GB):** math-compressed drops to 18.9 / 14.4. Code-compressed: `+ heal` 42.1 / 33.1, `+ Scale-QAT` 39.6 / 37.0. **Never mix numbers from the two configs.**
+- **Confounds:** Qwen3 writes long reasoning chains (44–46% truncation out of domain) while Moonlight and DSV2-Lite write short answers, and the pruning fractions differ. Treat "shared experts protect against forgetting" as an observation, not a principle.
+
+![OOD coding](../figs/ood_coding_cliff.png)
+![Domain expert overlap](../figs/overlap_easyep_top64.png)
+
+---
+
+## Appendix A: Why pruned models break (Gating / Frequency / Random)
+
+- **Qwen3-30B math `k64`:** unhealed, `gating` and `frequency` reach 3.5% (100% looping). Router-only heal (4.7M params, 20 demos, ~20 min) brings them to 61.4% / 62.5%, close to healed EASY-EP at 63.6%. `random k64 + heal` stays at 0.0%. `easyep k32 + heal` reaches 27.2% (true capacity loss). `easyep k48`: 35.7 → 63.3.
+- **Science (GPQA-D):** gating 58.0 → 60.1, frequency 55.9 → 60.6; looping drops from 93–97% to near 0.
+- **Code (new, `code_gating_k64_heal-router-200`):** HumanEval 68.9 → 81.7, MBPP 20.2 → 65.8 (MBPP truncation 83% → 8%; val KL 0.239 → 0.068). A gap to EASY-EP `k64` remains (88.4 / 83.3), larger than on math. No paired test yet.
+- **Overlap:** gating and EASY-EP share 92% of their top-64 math experts, yet score 3.5% vs. 62% before healing.
+- **Mechanism:** healing changes router weights by ~3.0–3.8% and flips 5–15% of top-8 assignments. Teacher-free CE recovers 92–97% of the KL gain.
+- **Where selection matters again:** Qwen3-235B `k48` and Mixtral `k6/k4`. Every gating/frequency variant (± KL/CE heal) stays at 0.0–0.2%.
+
+![Router healing](../figs/healsel_math.png)
+![Scoring-rule overlap](../figs/method_overlap_math_top64.png)
+![Across 6 models](../figs/router_arch_ab.png)
+![Methods at k64](../figs/methods_at_k64.png)
+![Experts kept](../figs/acc_vs_experts.png)
+
+---
+
+## Appendix B: Extra tools, diagnostics and negative results
+
+- **Scale-QAT** (frozen integer codes, trainable fp16 scales + router + attention LoRA + norms, 0 extra bytes) is a targeted rescue. It helps degraded configs: OLMoE `k32_g3` 34.6 → 49.3, OLMoE `k40_2stage` 52.2 → 58.3, DSV2-Lite `k32_g3` 37.9 → 53.5. It slightly hurts healthy ones: Qwen3-30B `k48_g3` 61.4 → 57.8, OLMoE `k48_g3` 61.4 → 60.0, Mixtral `k6_g3` 74.1 → 72.9, Moonlight `k32_g3` 79.2 → 77.8. The 2-bit Qwen3-30B point (6.96 GB, 40.0) is dominated by 3-bit `k48` (7.36 GB, 61.4).
+- **Post-heal validation KL** is a within-model rank signal for router-only KL healing (pooled ρ = −0.88), not a universal cutoff. Counterexamples: Moonlight `k48_g2` (20% retention at KL 0.056), Mixtral `k6_g2` (17% at 0.061), OLMoE medical (82% at 0.541). It is measured on the same 5 sequences used to pick the checkpoint.
+- **Teacher-forced TV screen** flags collapses but misses fine rankings (<0.01 TV) and long-horizon looping. **Self-speculative acceptance:** 0.95 in-domain for math-pruned `k64`.
+- **Negative results:** expert merging scores 7.6 vs. 35.7 for dropping (`math k48`, p<0.001). Layer dropping or tying costs ~30× more divergence per byte than expert pruning.
+
+![Scale-QAT](../figs/scale_qat_breakthrough.png)
+![235B + KL diagnostic](../figs/scaling_q235_and_law.png)
+![TV vs. accuracy](../figs/tv_vs_accuracy_math.png)
+![Acceptance matrix](../figs/acceptance_matrix.png)
+
+---
+
+## Limitations
+
+- Sizes are weight-only and analytic. Quantization is simulated in the GPTQ g128 layout; KV cache is extra (see `small_models_compression.png`).
+- Batch-1 speed is unchanged (0.94×). Throughput is 1.03–1.43× at batch 8–64.
+- One calibration draw per checkpoint; variance across calibration sets and seeds is not measured.
+- Qwen3-30B has the deepest evaluation (n=4/8). The other models use n=1 on GSM8K, MATH-500, HumanEval and MBPP.
+- No comparison with official quantized releases yet.
+
+---
+
+## Figure catalog
+
+| File | What it shows | Where it belongs |
+|---|---|---|
+| `figs/main_comparison.png` | Full vs. EASY-EP vs. ours, accuracy and size, 5 models | Headline |
+| `figs/slides/slide3_ours_vs_easyep.png` | Full vs. EASY-EP vs. ours on Qwen3-30B (math k64/k48, science, medical) | Headline |
+| `figs/slides/slide8_min_memory_95pct.png` | Smallest Qwen3-30B keeping ≥95% of full math accuracy | Headline |
+| `figs/slides/slide7_accuracy_vs_size.png` | AIME 2024 accuracy vs. size, all approaches | Headline |
+| `figs/slides/slide5_ablation_8gb.png` | 2×2 GPTQ × heal at 8.8 GB | Why each step matters |
+| `figs/gptq_domains.png` | Domain vs. WikiText GPTQ vs. RTN (14.5 GB) | Why each step matters |
+| `figs/slides/slide4_matched_8gb_vs_easyep.png` | 8.8 GB: EASY-EP + 3-bit vs. ours on 5 benchmarks | Generalization |
+| `figs/small_models_compression.png` | Small MoEs + runtime VRAM fit | Cross-architecture |
+| `figs/frontier_6models_grid.png` | Accuracy vs. size, 6 models | Cross-architecture |
+| `figs/olmoe_2d_frontier.png` | OLMoE experts × bits grid | Cross-architecture |
+| `figs/slides/slide9_scaling_235b.png` | Qwen3-235B at k48 | Scale |
+| `figs/ood_coding_cliff.png` | OOD math vs. in-domain code compression | Specialization cost |
+| `figs/overlap_easyep_top64.png` | Cross-domain expert overlap | Specialization cost |
+| `figs/healsel_math.png`, `figs/slides/slide2_router_healing.png` | Router healing on gating/frequency/random | Appendix A |
+| `figs/method_overlap_math_top64.png` | Overlap between scoring rules | Appendix A |
+| `figs/router_arch_ab.png` | Pruning tolerance + healing, 6 models | Appendix A |
+| `figs/slides/slide1_pruning_50pct.png`, `figs/methods_at_k64.png`, `figs/acc_vs_experts.png` | EASY-EP vs. gating/frequency/random | Appendix A |
+| `figs/mixed_vs_specific_k64.png` | Mixed-domain vs. per-domain pruning | Appendix A |
+| `figs/scale_qat_breakthrough.png` | Scale-QAT rescue vs. regression | Appendix B |
+| `figs/scaling_q235_and_law.png` | 235B + within-model KL diagnostic | Appendix B |
+| `figs/tv_vs_accuracy_math.png`, `figs/acceptance_matrix.png` | TV screen, speculative acceptance | Appendix B |
+| `figs/overlap_vs_demos_*`, `figs/ablation_math_k64.png`, `figs/gate_vs_gnorm_*`, `figs/per_layer_overlap_*`, `figs/token_sim_*`, `figs/importance_*` | Selection stability, score ablation, layer analyses | Appendix C (README) |
+| `figs/frontier.png`, `figs/slides/slide6_low_memory_comparison.png` | Full Qwen3-30B frontier; 2-bit comparison | Extra |
