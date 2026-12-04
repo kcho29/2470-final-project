@@ -96,10 +96,10 @@ teammate with Oscar access to rsync them from their `/oscar/scratch/$USER/easyep
   * **Moonlight-16B-A3B (`runs/moonlight/`):** 100% done (DeepSeek-V3 arch: sigmoid + 2 shared + MLA, Math + Code + OOD).
   * **DeepSeek-V2-Lite (`runs/dsv2lite/`):** 100% done (DeepSeek-V2 arch: unnormalized softmax + 2 shared + MLA, Math + Code + OOD + Scale-QAT).
   * **Mixtral-8x7B (`runs/mixtral/`):** 100% done (coarse 8-expert top-2, bf16 + RTN + 3b/2b GPTQ + Heal + Scale-QAT).
-  * **Qwen3-235B-A22B (`runs/q235/`):** Stage 3A Math (`K*=48`: `71.1%` healed vs `73.3%` full; all 4 naive controls `0.0%`) and Stage 3B Medical (`87.5%` lenient / `59.0%` strict due to 401 missing-`\` `boxed{X}` → `90.4%` healed) complete & synced.
-  * **New modules:** `pack_gptq.py` (bit-exact AWQ/`MoeWNA16` real INT4 packer), `heal.py` (`QuantScaleLinear` Scale-QAT + `MasterNorm`), `grade.py` (isolated `python -I` HumanEval/MBPP grader), `viz_cross.py` (7 presentation-themed cross-model figures including `small_models_compression.png`), plus `docs/ARCHITECTURE_GUIDE.md` and `docs/SAMPLE_OUTPUTS.md`.
-* **In flight on Oscar (as of 2026-12-03 ~16:15 ET):**
-  * `10008528` (`q235-g3`, 8-GPU `gpu3201`): passed all 94 layers of 3-bit Domain GPTQ with zero NaNs; in 200-step router healing (`val KL` dropped `0.0993 → 0.0797` by step 25).
-  * `10011116` (`q30b-code`, `gpu4101`): finishing final tag `code_gating_k64_heal-router-200`.
-  * `10023553` (`q30b-pack4`, `gpu4101`): real packed 4-bit INT4 (`MoeWNA16`) VRAM + accuracy verification on `Qwen3-30B k64`.
-  * **Reminder:** Delete `$HF_HOME/hub/models--Qwen--Qwen3-235B-A22B` (~438 GB) and abandoned `/oscar/scratch/kcho29/easyep_q15moe` once `10008528` completes (scratch soft limit 512 GB).
+  * **Qwen3-235B-A22B (`runs/q235/`):** Stage 3A Math (`K*=48`: `71.1%` healed vs `73.3%` full; all 4 naive controls `0.0%`), Stage 3B Medical (`87.5%` lenient / `59.0%` strict due to 401 missing-`\` `boxed{X}` → `90.4%` healed), and **Stage 3C 3-bit Domain GPTQ + Heal (`49.51 GB`, 9.5× smaller: `71.1%` M3 — 81.7 / 75.0 / 56.7, `val_kl 0.0993 → 0.0738`)** ALL complete & synced.
+  * **Real Packed INT4 Verification (`pack_gptq.py`, `runs/eval/math_easyep_k64_q4_packed/`):** `10.60 GB` on disk (vs `10.61 GB` analytic), `11.79 GiB` real vLLM GPU VRAM, AIME 2024 `77.9%` real packed vs `76.7%` fake-quant; `code_gating_k64_heal-router-200` also complete & synced (`81.7%` HE / `65.8%` MBPP).
+  * **New modules:** `pack_gptq.py` (bit-exact AWQ/`MoeWNA16` real INT4 packer), `heal.py` (`QuantScaleLinear` Scale-QAT + `MasterNorm`), `grade.py` (isolated `python -I` HumanEval/MBPP grader), `viz_cross.py` (9 presentation-themed cross-model figures including `main_comparison.png`, `main_tradeoff.png`, `small_models_compression.png`), plus `docs/ARCHITECTURE_GUIDE.md` and `docs/SAMPLE_OUTPUTS.md`.
+* **In flight on Oscar (as of 2026-12-03 ~20:25 ET):**
+  * `10008528` (`q235-g3`, 8-GPU `gpu3201`): Stage 3C math is **100% done & synced**; currently only running optional collapsed `medical_gating_k48` control.
+  * `10025905` (`q30b-pack4`, `gpu3203`): `k64_q4_packed` AIME24 done (`77.9%`), AIME25 at 90%, then `k64_g4+heal_packed`.
+  * **Reminder:** Delete `$HF_HOME/hub/models--Qwen--Qwen3-235B-A22B` (~438 GB) and abandoned `/oscar/scratch/kcho29/easyep_q15moe` once `10008528` ends (scratch soft limit 512 GB).

@@ -394,14 +394,15 @@ def plot_scaling_and_law(roots: dict[str, Path], out: Path) -> None:
     series = [
         ("Full Model (470 GB)", "full", "full", BLUE),
         ("EASY-EP k48 (185 GB)", "math_easyep_k48", "medical_easyep_k48", ORANGE),
-        ("EASY-EP k48 + Router Heal", "math_easyep_k48_heal-router-200", "medical_easyep_k48_heal-router-200", GREEN),
+        ("EASY-EP k48 + Heal (185 GB)", "math_easyep_k48_heal-router-200", "medical_easyep_k48_heal-router-200", GREEN),
+        ("k48 + 3-Bit GPTQ + Heal (49.5 GB)", "math_easyep_k48_g3-math-160k_heal-router-200", None, PURPLE),
         ("Gating/Freq k48 (±Heal)", "math_gating_k48_heal-router-200", None, RED),
     ]
     x = np.arange(5)
-    w = 0.20
+    w = 0.162
     for i, (lab, mtag, medtag, col) in enumerate(series):
         vals = _vals_235(mtag, medtag)
-        offset = (i - 1.5) * w
+        offset = (i - 2.0) * w
         for xi, v in enumerate(vals):
             if np.isnan(v):
                 continue
@@ -432,14 +433,14 @@ def plot_scaling_and_law(roots: dict[str, Path], out: Path) -> None:
                 )
             else:
                 bar = ax1.bar(bx, v, w, color=col, label=lab if xi == 0 else None)
-                ax1.bar_label(bar, fmt="%.1f", padding=2, fontsize=7.4)
+                ax1.bar_label(bar, fmt="%.1f", padding=2, fontsize=6.8)
 
     ax1.axvline(3.5, color="#bbbbbb", ls="--", lw=1.0)
     ax1.set_xticks(x, ["AIME24", "AIME25", "HMMT25", "Math\nMean", "MedQA\n(USMLE)"])
     ax1.set_ylabel("Accuracy (%)")
-    ax1.set_ylim(0, 118)
-    ax1.set_title("Qwen3-235B-A22B After Pruning 62.5% of Experts (185 GB)")
-    ax1.legend(loc="upper left", ncol=2, fontsize=8.0)
+    ax1.set_ylim(0, 121)
+    ax1.set_title("Qwen3-235B-A22B: 62.5% Pruned (185 GB) & 3-Bit GPTQ (49.5 GB)")
+    ax1.legend(loc="upper left", ncol=2, fontsize=7.4)
     ax1.text(
         0.99,
         -0.145,
@@ -606,9 +607,12 @@ def plot_frontier_6models(roots: dict[str, Path], out: Path) -> None:
             "ylabel": "Accuracy (%)",
             "prune": ["math_easyep_k48", "full"],
             "rtn": [],
-            "ours": ["math_easyep_k48_heal-router-200"],
+            "ours": [
+                "math_easyep_k48_g3-math-160k_heal-router-200",
+                "math_easyep_k48_heal-router-200",
+            ],
             "sq": [],
-            "xticks": [185, 300, 470],
+            "xticks": [50, 100, 185, 300, 470],
         },
     ]
 
@@ -1194,62 +1198,187 @@ def plot_small_models_summary(roots: dict[str, Path], out: Path) -> None:
     _save(fig, out, "small_models_compression")
 
 
-def plot_main_comparison(roots: dict[str, Path], out: Path) -> None:
-    """Headline figure: full model vs. EASY-EP (pruning only) vs. our pipeline, same experts kept, 5 models."""
-    rows = [
-        # (label, arch, benches, experts kept by both EASY-EP and ours)
-        ("Qwen3-30B\nmath (AIME/HMMT)", "q30b", ["aime24", "aime25", "hmmt25"], 64),
-        ("OLMoE-1B-7B\nmath (GSM8K)", "olmoe", ["gsm8k"], 48),
-        ("Moonlight-16B\nmath (GSM8K)", "moonlight", ["gsm8k"], 48),
-        ("DeepSeek-V2-Lite\nmath (GSM8K)", "dsv2lite", ["gsm8k"], 48),
-        ("Mixtral-8x7B\nmath (GSM8K)", "mixtral", ["gsm8k"], 6),
-    ]
-    series = [
-        ("Full model", BLUE, lambda k: "full"),
-        ("EASY-EP (pruning only)", ORANGE, lambda k: f"math_easyep_k{k}"),
-        ("Our method (prune + 3-bit + router fix)", GREEN, lambda k: f"math_easyep_k{k}_g3-math-160k_heal-router-200"),
-    ]
-    data = []
-    for label, arch, benches, k in rows:
-        pts = [_point(roots[arch], tag_fn(k), arch, benches) for _, _, tag_fn in series]
-        if any(p is None for p in pts):
+# Blended headline: per model, each domain is scored with its own specialist (same experts kept by EASY-EP and
+# ours); domains weigh equally and benchmarks weigh equally within a domain. Only benchmarks that exist for all
+# three configs are used. "tok" is the GPTQ calibration-token tag; Qwen medical uses the 57k run because it was
+# built from the same 25 demos as pruning (the 160k run used 100 demos).
+MAIN_SPECS: list[tuple[str, str, list[tuple[str, int, str, list[str]]]]] = [
+    ("Qwen3-30B", "q30b", [
+        ("math", 64, "160k", ["aime24", "aime25", "hmmt25"]),
+        ("science", 64, "160k", ["gpqa_diamond"]),
+        ("medical", 64, "57k", ["medqa_test"]),
+        ("code", 64, "160k", ["humaneval", "mbpp"]),
+    ]),
+    ("OLMoE-1B-7B", "olmoe", [("math", 48, "160k", ["gsm8k", "math500"])]),
+    ("Moonlight-16B", "moonlight", [
+        ("math", 48, "160k", ["gsm8k", "math500"]),
+        ("code", 48, "160k", ["humaneval", "mbpp"]),
+    ]),
+    ("DeepSeek-V2-Lite", "dsv2lite", [
+        ("math", 48, "160k", ["gsm8k", "math500"]),
+        ("code", 48, "160k", ["humaneval", "mbpp"]),
+    ]),
+    ("Mixtral-8x7B", "mixtral", [("math", 6, "160k", ["gsm8k", "math500"])]),
+]
+MAIN_SERIES = [("Full model", BLUE), ("EASY-EP (pruning only)", ORANGE), ("Our method (prune + 3-bit + router fix)", GREEN)]
+DOMAIN_SHORT = {"math": "math", "science": "science", "medical": "medicine", "code": "code"}
+Q235_NOTE = ("Qwen3-235B: competition math (AIME 2024/2025 + HMMT 2025) with 62.5% of experts pruned (k=48). "
+             "3-bit Domain GPTQ + router fix shrinks weights 9.5x (470 GB -> 49.5 GB) at 71.1% vs. 73.3% full.")
+BLEND_NOTE = ("Blended accuracy = average over each model's tested domains (equal weight per domain; benchmarks averaged "
+              "within a domain), each domain scored with its own specialist.\nMath: AIME 2024/2025 + HMMT 2025 "
+              "(Qwen3-30B) or GSM8K + MATH-500. Science: GPQA-Diamond. Medicine: MedQA. Code: HumanEval + MBPP.")
+
+
+def _main_tag(which: int, dom: str, k: int, tok: str) -> str:
+    return ["full", f"{dom}_easyep_k{k}", f"{dom}_easyep_k{k}_g3-{dom}-{tok}_heal-router-200"][which]
+
+
+def _blended_rows(roots: dict[str, Path]) -> list[dict]:
+    rows = []
+    for name, arch, spec in MAIN_SPECS:
+        accs, gbs, ok = [], [], True
+        for which in range(3):
+            dom_scores = [_mean_bench(roots[arch], _main_tag(which, d, k, t), b) for d, k, t, b in spec]
+            if any(v is None for v in dom_scores):
+                ok = False
+                break
+            accs.append(float(np.mean(dom_scores)))
+            d, k, t, _ = spec[0]
+            gbs.append(_tag_gb(roots[arch], _main_tag(which, d, k, t), arch))
+        if not ok:
             print(f"[viz_cross] main_comparison: skipping {arch} (missing summaries)")
             continue
-        data.append((label, pts))
+        doms = [DOMAIN_SHORT[d] for d, *_ in spec]
+        dom_lbl = " + ".join(doms) if len(doms) <= 2 else ", ".join(doms[:2]) + ",\n" + ", ".join(doms[2:])
+        rows.append({"name": name, "domains": dom_lbl, "acc": accs, "gb": gbs, "partial": False})
+    q = _q235_row(roots)
+    if q is not None:
+        rows.append(q)
+    return rows
+
+
+def _q235_row(roots: dict[str, Path]) -> dict | None:
+    """Qwen3-235B competition math at k=48 (62.5% pruned): full (470 GB) vs EASY-EP (189 GB) vs
+    full 3-stage pipeline (k48 + 3-bit Domain GPTQ + router heal, 49.5 GB)."""
+    root = roots.get("q235b")
+    if root is None:
+        return None
+    math_b = ["aime24", "aime25", "hmmt25"]
+    g3_tag = "math_easyep_k48_g3-math-160k_heal-router-200"
+    has_g3 = _mean_bench(root, g3_tag, math_b) is not None
+    ours_tag = g3_tag if has_g3 else "math_easyep_k48_heal-router-200"
+    tags = ["full", "math_easyep_k48", ours_tag]
+    accs = [_mean_bench(root, t, math_b) for t in tags]
+    if any(v is None for v in accs):
+        print("[viz_cross] main_comparison: skipping q235b (missing summaries)")
+        return None
+    gbs = [_tag_gb(root, t, "q235b") for t in tags]
+    return {"name": "Qwen3-235B", "domains": "math", "acc": accs, "gb": gbs, "partial": not has_g3}
+
+
+def plot_main_comparison(roots: dict[str, Path], out: Path) -> None:
+    """Headline bars: full vs. EASY-EP vs. ours, blended accuracy (left) and size (right), 5 models."""
+    data = _blended_rows(roots)
     if not data:
         return
-
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15.5, 5.4))
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(17.5, 6.2))
     x = np.arange(len(data))
     w = 0.26
-    for si, (name, color, _) in enumerate(series):
+    for si, (name, color) in enumerate(MAIN_SERIES):
         off = (si - 1) * w
-        acc_pct = [pts[si]["acc"] / pts[0]["acc"] * 100 for _, pts in data]
-        size_pct = [pts[si]["gb"] / pts[0]["gb"] * 100 for _, pts in data]
-        b1 = ax1.bar(x + off, acc_pct, w, color=color, label=name, zorder=3)
-        b2 = ax2.bar(x + off, size_pct, w, color=color, label=name, zorder=3)
-        for bar, (_, pts) in zip(b1, data):
-            ax1.text(bar.get_x() + w / 2, bar.get_height() + 1.2, f"{pts[si]['acc']:.1f}",
+        b1 = ax1.bar(x + off, [r["acc"][si] / r["acc"][0] * 100 for r in data], w, color=color, label=name, zorder=3)
+        b2 = ax2.bar(x + off, [r["gb"][si] / r["gb"][0] * 100 for r in data], w, color=color, label=name, zorder=3)
+        if si == 2:
+            for bar, r in [*zip(b1, data), *zip(b2, data)]:
+                if r["partial"]:
+                    bar.set_facecolor("white"); bar.set_edgecolor(color); bar.set_hatch("///"); bar.set_linewidth(1.5)
+        for bar, r in zip(b1, data):
+            ax1.text(bar.get_x() + w / 2, bar.get_height() + 1.2, f"{r['acc'][si]:.1f}",
                      ha="center", va="bottom", fontsize=7.4, color=DARK)
-        for bar, (_, pts) in zip(b2, data):
-            ax2.text(bar.get_x() + w / 2, bar.get_height() + 1.2, f"{pts[si]['gb']:.1f}",
+        for bar, r in zip(b2, data):
+            ax2.text(bar.get_x() + w / 2, bar.get_height() + 1.2, f"{r['gb'][si]:.0f}" if r["gb"][si] >= 100 else f"{r['gb'][si]:.1f}",
                      ha="center", va="bottom", fontsize=7.4, color=DARK)
     for ax in (ax1, ax2):
         ax.set_xticks(x)
-        ax.set_xticklabels([lab for lab, _ in data], fontsize=9)
+        ax.set_xticklabels([f"{r['name']}\n{r['domains']}" + ("\n(ours = router fix only;\n3-bit still running)" if r["partial"] else "")
+                            for r in data], fontsize=9)
         ax.set_ylim(0, 118)
         ax.axhline(100, color=GRAY, linestyle="--", linewidth=1.0, zorder=2)
         _soft_grid(ax)
-    ax1.set_ylabel("Accuracy (% of full model)")
-    ax1.set_title("Accuracy: our method stays close to EASY-EP (labels = raw accuracy)")
+    ax1.set_ylabel("Blended accuracy (% of full model)")
+    ax1.set_title("Blended accuracy across each model's domains (labels = raw score)")
     ax2.set_ylabel("Model size (% of full model)")
-    ratios = [pts[1]["gb"] / pts[2]["gb"] for _, pts in data]
+    ratios = [r["gb"][1] / r["gb"][2] for r in data if not r["partial"]]
     ax2.set_title(f"Size: our method is {min(ratios):.1f}-{max(ratios):.1f}x smaller than EASY-EP (labels = GB)")
     handles, labels = ax1.get_legend_handles_labels()
     fig.legend(handles, labels, loc="upper center", ncol=3, bbox_to_anchor=(0.5, 0.95), fontsize=9.5)
     fig.suptitle("Full model vs. EASY-EP vs. our method (same experts kept by both compressed models)", fontsize=13, y=1.0)
-    fig.tight_layout(rect=(0, 0, 1, 0.9))
+    fig.text(0.5, 0.005, BLEND_NOTE + "\n" + Q235_NOTE, ha="center", va="bottom", fontsize=8, color=GRAY)
+    fig.tight_layout(rect=(0, 0.08, 1, 0.9))
     _save(fig, out, "main_comparison")
+
+
+def plot_main_tradeoff(roots: dict[str, Path], out: Path) -> None:
+    """One chart with both axes: size (% of full) vs. blended accuracy (% of full), split into four labelled
+    quadrants at the axis midpoints, one EASY-EP -> ours arrow per model. Qwen3-235B is drawn hollow because its
+    3-bit step has not run yet (its "ours" point is the router fix only, at EASY-EP's size)."""
+    data = _blended_rows(roots)
+    if not data:
+        return
+    x_mid, y_lo, y_hi = 50.0, 50.0, 105.0
+    y_mid = (y_lo + 100.0) / 2
+    fig, ax = plt.subplots(figsize=(9.5, 6.2))
+    # quadrants: shade the two that matter, label all four
+    ax.axvspan(0, x_mid, ymin=(y_mid - y_lo) / (y_hi - y_lo), ymax=1, color=GREEN, alpha=0.07, zorder=0)
+    ax.axvspan(x_mid, 105, ymin=0, ymax=(y_mid - y_lo) / (y_hi - y_lo), color="#c0392b", alpha=0.06, zorder=0)
+    ax.axvline(x_mid, color="#bbbbbb", linewidth=1.0, zorder=1)
+    ax.axhline(y_mid, color="#bbbbbb", linewidth=1.0, zorder=1)
+    ax.axhline(100, color=GRAY, linestyle="--", linewidth=0.9, zorder=1)
+    qk = dict(fontsize=11, fontweight="bold", alpha=0.85, zorder=1)
+    ax.text(1.5, y_hi - 1.2, "Small, keeps accuracy", ha="left", va="top", color="#2e7d32", **qk)
+    ax.text(103.5, y_hi - 1.2, "Big, keeps accuracy", ha="right", va="top", color="#666666", **qk)
+    ax.text(1.5, y_lo + 1.2, "Small, loses accuracy", ha="left", va="bottom", color="#666666", **qk)
+    ax.text(103.5, y_lo + 1.2, "Big, loses accuracy", ha="right", va="bottom", color="#b03a2e", **qk)
+    for r in data:
+        xs = [g / r["gb"][0] * 100 for g in r["gb"]]
+        ys = [a / r["acc"][0] * 100 for a in r["acc"]]
+        ax.annotate("", xy=(xs[2], ys[2]), xytext=(xs[1], ys[1]),
+                    arrowprops=dict(arrowstyle="-|>", color="#999999", lw=1.2, shrinkA=6, shrinkB=6), zorder=2)
+        r["xy"] = (xs, ys)
+    ax.scatter([100], [100], s=170, color=BLUE, edgecolor="white", linewidth=1.2, zorder=4, label=MAIN_SERIES[0][0])
+    ax.scatter([r["xy"][0][1] for r in data], [r["xy"][1][1] for r in data], s=90, color=ORANGE,
+               edgecolor="white", linewidth=1.2, zorder=4, label=MAIN_SERIES[1][0])
+    done = [r for r in data if not r["partial"]]
+    part = [r for r in data if r["partial"]]
+    ax.scatter([r["xy"][0][2] for r in done], [r["xy"][1][2] for r in done], s=90, color=GREEN,
+               edgecolor="white", linewidth=1.2, zorder=4, label=MAIN_SERIES[2][0])
+    if part:
+        ax.scatter([r["xy"][0][2] for r in part], [r["xy"][1][2] for r in part], s=80, facecolor="white",
+                   edgecolor=GREEN, linewidth=2.0, zorder=4, label="Router fix only (3-bit step still running)")
+    # label placement per model: (dx, dy) in points, ha, va
+    place = {"Qwen3-30B": (0, -9, "center", "top"), "Moonlight-16B": (-5, 7, "right", "bottom"),
+             "OLMoE-1B-7B": (-5, -7, "right", "top"), "Mixtral-8x7B": (0, -9, "center", "top"),
+             "DeepSeek-V2-Lite": (0, -9, "center", "top"), "Qwen3-235B": (8, 5, "left", "bottom")}
+    for r in data:
+        xs, ys = r["xy"]
+        dx, dy, ha, va = place.get(r["name"], (0, -9, "center", "top"))
+        gb = r["gb"][2]
+        txt = f"{r['name']}: {gb:.0f} GB" if gb >= 100 else f"{r['name']}: {gb:.1f} GB"
+        ax.annotate(txt, xy=(xs[2], ys[2]), xytext=(dx, dy), textcoords="offset points", ha=ha, va=va,
+                    fontsize=8.6, color=DARK, zorder=5,
+                    bbox=dict(boxstyle="round,pad=0.15", facecolor="white", edgecolor="none", alpha=0.85))
+    ax.text(100, 98.6, "full models", ha="center", va="top", fontsize=8.5, color=DARK)
+    ax.set_xlim(0, 105)
+    ax.set_ylim(y_lo, y_hi)
+    ax.set_xticks([0, 20, 40, 60, 80, 100])
+    ax.set_xlabel("Model size (% of full model)   \u2190 smaller")
+    ax.set_ylabel("Blended accuracy (% of full model)")
+    ax.set_title("Our method puts every model we tested in the small, accurate corner", pad=40)
+    handles, labels = ax.get_legend_handles_labels()
+    ax.legend(handles, labels, loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=2, fontsize=8.8, frameon=False)
+    fig.text(0.5, -0.01, BLEND_NOTE + "\n" + Q235_NOTE + "\nQuadrant lines sit at the middle of each axis.", ha="center", va="top", fontsize=7.2, color=GRAY)
+    fig.tight_layout()
+    _save(fig, out, "main_tradeoff")
 
 
 def main() -> None:
@@ -1282,6 +1411,7 @@ def main() -> None:
     plot_router_arch_ab(roots, out)
     plot_small_models_summary(roots, out)
     plot_main_comparison(roots, out)
+    plot_main_tradeoff(roots, out)
 
 
 if __name__ == "__main__":

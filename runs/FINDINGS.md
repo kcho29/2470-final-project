@@ -1213,3 +1213,14 @@ Auditing the raw `.jsonl` outputs on MedQA ($n=1,273$) reveals that the apparent
 - No paired test yet (per-problem `.jsonl` lives on Oscar).
 
 **Docs:** README restructured around full vs EASY-EP vs ours (same experts kept); gating/frequency/random moved to an appendix. New figure `figs/main_comparison.{png,pdf}` (`viz_cross.plot_main_comparison`, 5 models, EASY-EP is 3.5–4.3× larger than ours at matched experts). Clarified that every step uses the same calibration set as pruning (25 problems for Qwen; 120–300 short solutions for the smaller models; exception: medical 160k GPTQ used 100 MedQA demos). Comparison against official quantized releases (e.g. developer 4-bit/8-bit checkpoints) is still TODO. Qwen3-235B Stage 3C (`math_easyep_k48_g3-math-160k_heal-router-200`) has no results yet.
+
+### 9. Final Completed Runs (2026-12-03 Evening): Qwen3-235B 3-Bit (49.51 GB), Code Gating Heal & Real Packed INT4
+- **Qwen3-235B-A22B Stage 3C (`math_easyep_k48_g3-math-160k_heal-router-200`, `49.51 GB`, 9.5× smaller than 470.2 GB full):**
+  - **AIME 2024:** **81.7%** (1.7% trunc, 13.2K tok) · **AIME 2025:** **75.0%** (4.2% trunc, 16.3K tok) · **HMMT 2025:** **56.7%** (7.5% trunc, 16.9K tok) → **3-Bench Mean = `71.1%`** (`val_kl: 0.0993 → 0.0738`).
+  - Matches 189 GB bf16 `k48 + heal` (**71.1%**) at **3.8× smaller memory**, stays within **2.2 pts** of 470 GB full (**73.3%**), and outperforms full bf16 **Qwen3-30B-A3B** (**67.6%** at **61.1 GB**) by **+3.5 pts** while using **11.6 GB less weight memory**. Fits weights + 32K KV cache (`~58 GB`) on a single 80 GB GPU.
+- **Qwen3-30B Coding Router-Healing Control (`code_gating_k64_heal-router-200`):**
+  - Unhealed `code_gating_k64`: **68.9% HumanEval / 20.2% MBPP** → Healed: **81.7% HumanEval (+12.8) / 65.8% MBPP (+45.6)** (`val_kl = 0.0678`), confirming router healing replicates on a 4th domain (Code) while leaving a larger gap to EASY-EP (`88.4% / 83.3%`) than on Math.
+- **Real Packed 4-Bit INT4 Verification (`src/easyep/pack_gptq.py`, `math_easyep_k64_q4_packed` in vLLM `MoeWNA16`):**
+  - Packed 9,216 expert tensors into real `awq_moe_wna16_int4` safetensors: **`10.60 GB` on disk** (vs. `10.61 GB` analytic `quant.model_bytes`, 0.1% match).
+  - Real vLLM GPU memory on H100/B200: **`11.79 GiB` consumed** (weights + CUDA context) + `1.18 GiB` peak activation + `0.21 GiB` CUDA graph (vs. `31.76 GiB` for bf16 `k64`).
+  - Accuracy parity on AIME 2024 (`n=8`, 240 seqs): **`77.9%` real packed INT4** vs. **`76.7%` simulated fake-quant** (`runs/eval/math_easyep_k64_q4`).
