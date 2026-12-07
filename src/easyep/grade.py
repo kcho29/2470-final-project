@@ -9,8 +9,30 @@ import sys
 import tempfile
 
 
+_HARMONY_FINAL_RE = re.compile(r"<\|channel\|>final(?:<\|constrain\|>[^<]*)?<\|message\|>")
+_HARMONY_SPECIAL_RE = re.compile(
+    r"<\|(?:return|end|start|call|message|channel|constrain|endoftext)\|>"
+)
+
+
 def strip_thinking(text: str) -> tuple[str, bool]:
-    """Returns (final answer section, finished_thinking). Qwen3 emits <think> ... </think> answer."""
+    """Returns (final answer section, finished_thinking).
+
+    Supports:
+    - `<think> ... </think> answer` (Qwen3, Qwen4, MiniCPM5, LFM2.5)
+    - OpenAI Harmony format (`gpt-oss`):
+      `<|channel|>analysis<|message|>...<|end|><|start|>assistant<|channel|>final<|message|>...<|return|>`
+    """
+    if "<|channel|>" in text:
+        matches = list(_HARMONY_FINAL_RE.finditer(text))
+        if matches:
+            tail = text[matches[-1].end():]
+            return _HARMONY_SPECIAL_RE.sub("", tail).strip(), True
+        if "<|channel|>analysis<|message|>" in text:
+            tail = text.split("<|channel|>analysis<|message|>", 1)[1]
+        else:
+            tail = re.sub(r"^.*?<\|channel\|>[^<]*<\|message\|>", "", text, count=1, flags=re.S)
+        return _HARMONY_SPECIAL_RE.sub("", tail).strip(), False
     if "</think>" in text:
         return text.rsplit("</think>", 1)[1], True
     return text, "<think>" not in text

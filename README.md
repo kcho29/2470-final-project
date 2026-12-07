@@ -4,9 +4,9 @@
 
 For Mixture-of-Experts (MoE) models, mostly yes. Our method makes models **3.5–4.3× smaller than EASY-EP**, the published domain-pruning method we started from, while usually staying within about 2 points of its accuracy. On Qwen3-30B math it is both smaller and more accurate.
 
-![Full model vs. EASY-EP vs. our method across five MoE models](figs/main_comparison.png)
+![Full model vs. EASY-EP vs. our method across six MoE models](figs/main_comparison.png)
 
-*Five MoE models compressed for math. Blue: the original model. Orange: EASY-EP, which deletes experts. Green: our method, which keeps the same experts as EASY-EP, then stores them in 3 bits and retrains the router. Left: accuracy relative to the full model (labels show raw accuracy). Right: size relative to the full model (labels show GB).*
+*Six MoE models compressed with our full pipeline. Blue: the original model. Orange: EASY-EP, which deletes experts. Green: our method, which keeps the same experts as EASY-EP, then stores them in 3 bits and retrains the router. Left: blended accuracy relative to the full model (labels show raw accuracy). Right: size relative to the full model (labels show GB).*
 
 ---
 
@@ -128,11 +128,11 @@ flowchart LR
 
 *A complete sweep on the smallest model. Right: each cell combines a number of experts kept (rows) with bits per weight (columns). Deleting experts (moving down) hurts faster than using fewer bits (moving right), until 2 bits.*
 
-### Qwen3-235B: the approach holds at 470 GB
+### Qwen3-235B: 470 GB down to 49.5 GB (9.5× smaller)
 
-![Qwen3-235B after removing 62.5% of experts](figs/slides/slide9_scaling_235b.png)
+![Qwen3-235B after removing 62.5% of experts and 3-bit GPTQ](figs/scaling_q235_and_law.png)
 
-*Deleting 62.5% of the experts with EASY-EP takes the model from 470 GB to 185 GB. Retraining the router brings it within about 2 points of the full model on competition math. On MedQA, the router fix reaches 90.4% vs. 91.2% for the full model. The 3-bit step for 235B is still running. (The red "Gating/Freq" bars are simpler pruning rules, which score 0% here; see Appendix A.)*
+*Deleting 62.5% of the experts with EASY-EP takes the model from 470 GB to ~189 GB (69.4% math). Adding 3-bit Domain GPTQ and the 200-step router fix shrinks weights **9.5× to 49.5 GB** while **improving** accuracy to **71.1%** (AIME 2024: 81.7%, AIME 2025: 75.0%, HMMT 2025: 56.7%) — matching the 189 GB bf16 healed model (71.1%), staying within 2.2 points of the 470 GB full model (73.3%), and **beating full bf16 Qwen3-30B-A3B (67.6% at 61.1 GB) by +3.5 points while being 11.6 GB smaller**. With 32K KV cache (~6 GB), weights + KV (~58 GB) fit on a single 80 GB GPU instead of eight. On MedQA, pruning + router fix reaches 90.4% vs. 91.2% for the full model. (The red "Gating/Freq" bars are simpler pruning rules, which score 0% here even after healing; see Appendix A.)*
 
 ### The cost: a specialist forgets other skills
 
@@ -148,14 +148,14 @@ flowchart LR
 
 ## Headline numbers
 
-| Model | Domain (test) | Full model | EASY-EP (pruning only) | Our method |
+| Model | Domain (test) | Full model | EASY-EP | Our method |
 |---|---|---|---|---|
 | Qwen3-30B | Math (AIME/HMMT) | 67.6% · 61.1 GB | 62.2% · 32.1 GB | **64.6% · 8.8 GB** |
 | Qwen3-30B | Science (GPQA-Diamond) | 63.3% · 61.1 GB | 63.0% · 32.1 GB | **63.4% · 8.8 GB** |
 | Qwen3-30B | Medicine (MedQA) | 86.6% · 61.1 GB | 84.7% · 32.1 GB | **83.7% · 8.8 GB**¹ |
 | Qwen3-30B | Code (HumanEval / MBPP) | 92.1 / 82.9% · 61.1 GB | 88.4 / 83.3% · 32.1 GB | **87.8 / 76.7% · 8.8 GB** |
-| Qwen3-235B | Math (AIME/HMMT) | 73.3% · 470 GB | 69.4% · ~185 GB | **71.1% · ~185 GB**² |
-| Qwen3-235B | Medicine (MedQA) | 91.2% · 470 GB | 87.5% · ~185 GB³ | **90.4% · ~185 GB**² |
+| Qwen3-235B | Math (AIME/HMMT) | 73.3% · 470 GB | 69.4% · 189 GB | **71.1% · 49.5 GB** (9.5×) |
+| Qwen3-235B | Medicine (MedQA) | 91.2% · 470 GB | 87.5% · 189 GB³ | **90.4% · 189 GB**² |
 | OLMoE-1B-7B | Math (GSM8K) | 66.2% · 13.8 GB | 61.6% · 10.6 GB | **61.4% · 2.9 GB** |
 | Moonlight-16B | Math (GSM8K) | 83.8% · 31.8 GB | 83.5% · 24.6 GB | **81.5% · 7.1 GB** |
 | DeepSeek-V2-Lite | Math (GSM8K) | 69.6% · 31.3 GB | 62.1% · 24.1 GB | **61.5% · 6.6 GB** |
@@ -163,7 +163,7 @@ flowchart LR
 
 EASY-EP and our method keep the same experts in each row.
 ¹ The medical GPTQ step used 100 MedQA training solutions instead of 25, because 25 short answers gave too few tokens. With mixed precision instead of GPTQ, this model scores 84.6%.
-² Router fix only. The 3-bit step for 235B is still running.
+² Router fix only (bf16); 3-bit Domain GPTQ + heal was run on 235B math (49.5 GB, 71.1%).
 ³ Scored 59.0% under strict grading: 401 answers wrote `boxed{}` without the backslash. 87.5% counts those answers as correct. The router fix removed the formatting errors.
 
 Exact configurations, p-values and every other run are in [`runs/FINDINGS.md`](runs/FINDINGS.md).
@@ -171,7 +171,7 @@ Exact configurations, p-values and every other run are in [`runs/FINDINGS.md`](r
 ## Limitations and next steps
 
 - **No comparison with official quantized releases yet.** We compare against EASY-EP and against quantizing the full model ourselves, but not against the compressed versions model developers publish (for example their own 4-bit or 8-bit releases). That's the next comparison to add.
-- **Sizes count weights only.** Quantization is simulated in the standard GPTQ storage format, and sizes are computed for that format. Running the model also needs memory for the attention cache, which grows with context length.
+- **Sizes count weights only (real packed INT4 sanity-checked).** Most quantized runs use fake-quantization in the standard group-128 GPTQ layout so vLLM measures exact accuracy across all 6 architectures, and sizes are computed analytically for that layout. To verify real packing and GPU memory, we exported a real 4-bit AWQ/`MoeWNA16` packed checkpoint of `Qwen3-30B math_easyep_k64_q4` ([`pack_gptq.py`](src/easyep/pack_gptq.py)): on-disk safetensors landed at **10.60 GB** (vs. **10.61 GB** analytic), real vLLM GPU consumption dropped to **11.79 GiB** (weights + CUDA context, vs. 31.76 GiB for bf16 `k64`), and AIME 2024 pass@1 matched simulated fake-quant (**77.9%** packed vs. **76.7%** fake-quant, $n=8$). Running any model also requires memory for the KV cache (~1.5–3.0 GB/seq at 16K–32K on Qwen3-30B, ~0.12–0.97 GB/seq on MLA models Moonlight/DeepSeek-V2-Lite, ~6.0 GB/seq at 32K on Qwen3-235B).
 - **No speed-up for a single user.** Each token still uses the same number of experts, so batch-1 speed is unchanged (0.94×). Throughput improves 1.03–1.43× at batch sizes 8–64.
 - **Specialists only.** Compressed models lose skills outside their domain.
 - **One calibration draw.** Each model was built once from one set of example solutions. We haven't measured how much results vary with a different set.

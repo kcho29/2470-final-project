@@ -26,7 +26,7 @@ This is the detailed companion to the [`README.md`](../README.md). It has the sa
 
 ```mermaid
 flowchart TD
-    A["Act 1: Headline<br/>Full vs. EASY-EP vs. ours (same experts)<br/>5 models: ours is 3.5–4.3× smaller than EASY-EP"] --> B["Act 2: Why each step matters<br/>2×2 GPTQ × heal synergy (+4.9 math, +3.8 science)<br/>domain calibration; errn mixed precision"]
+    A["Act 1: Headline<br/>Full vs. EASY-EP vs. our method, same experts<br/>5 models: our method is 3.5–4.3× smaller than EASY-EP"] --> B["Act 2: Why each step matters<br/>2×2 GPTQ × heal synergy (+4.9 math, +3.8 science)<br/>domain calibration; errn mixed precision"]
     A --> C["Act 3: Cross-architecture<br/>prune-vs-quantize depends on expert count"]
     A --> D["Act 4: Qwen3-235B<br/>470 → 185 GB, router fix within 2.2 pts"]
     A --> E["Act 5: Specialization cost<br/>OOD coding drop"]
@@ -40,9 +40,9 @@ flowchart TD
 
 ![Full model vs. EASY-EP vs. our method across five MoE models](../figs/main_comparison.png)
 
-`viz_cross.plot_main_comparison`. Math, same experts kept by EASY-EP and ours:
+`viz_cross.plot_main_comparison`. Math, same experts kept by EASY-EP and our method:
 
-| Model | Full | EASY-EP (pruning only) | Ours (`…_g3-math-160k_heal-router-200`) |
+| Model | Full | EASY-EP | Our method |
 |---|---|---|---|
 | Qwen3-30B, AIME24/25+HMMT25 mean | 67.6% · 61.1 GB | `math_easyep_k64` 62.2% · 32.1 GB | **64.6% · 8.8 GB** |
 | OLMoE-1B-7B, GSM8K | 66.2% · 13.8 GB | `math_easyep_k48` 61.6% · 10.6 GB | **61.4% · 2.9 GB** |
@@ -50,20 +50,20 @@ flowchart TD
 | DeepSeek-V2-Lite, GSM8K | 69.6% · 31.3 GB | `math_easyep_k48` 62.1% · 24.1 GB | **61.5% · 6.6 GB** |
 | Mixtral-8x7B, GSM8K | 78.1% · 94.1 GB | `math_easyep_k6` 76.2% · 71.4 GB | **74.1% · 16.5 GB** |
 
-**How to say it:** ours is 3.5–4.3× smaller than EASY-EP and within 0.2–2.1 points of its accuracy. On Qwen3-30B it is also 2.4 points more accurate. Don't claim ours beats EASY-EP on accuracy in general: it is slightly lower on 4 of 5 models.
+**How to say it:** our method is 3.5–4.3× smaller than EASY-EP and within 0.2–2.1 points of its accuracy. On Qwen3-30B it is also 2.4 points more accurate. Don't claim our method beats EASY-EP on accuracy in general: it is slightly lower on 4 of 5 models.
 
 **Qwen3-30B in all four domains** (8.8 GB vs. EASY-EP 32.1 GB):
 
-| Domain | Full | EASY-EP `k64` | Ours |
+| Domain | Full | EASY-EP `k64` | Our method |
 |---|---:|---:|---:|
 | Math (AIME/HMMT mean) | 67.6 | 62.2 | **64.6** |
 | Science (GPQA-D) | 63.3 | 63.0 | **63.4** |
 | Medical (MedQA) | 86.6 | 84.7 | 83.7 (100-demo GPTQ) / 84.6 (`k64·errn`) |
 | Code (HumanEval / MBPP) | 92.1 / 82.9 | 88.4 / 83.3 | 87.8 / 76.7 (router heal); 92.1 / 78.2 (Scale-QAT) |
 
-At 48 experts, EASY-EP alone collapses (`math_easyep_k48`, 35.7%, 24.8 GB), while ours with the same experts scores 61.4% at 7.4 GB.
+At 48 experts, EASY-EP alone collapses (`math_easyep_k48`, 35.7%, 24.8 GB), while our method with the same experts scores 61.4% at 7.4 GB.
 
-![Ours vs. EASY-EP on Qwen3-30B](../figs/slides/slide3_ours_vs_easyep.png)
+![Our method vs. EASY-EP on Qwen3-30B](../figs/slides/slide3_ours_vs_easyep.png)
 ![Smallest model that keeps ≥95% of full math accuracy](../figs/slides/slide8_min_memory_95pct.png)
 ![Accuracy vs. size on AIME 2024](../figs/slides/slide7_accuracy_vs_size.png)
 
@@ -175,13 +175,13 @@ The pattern generalizes, but the best prune-vs-quantize point depends on how man
 
 | File | What it shows | Where it belongs |
 |---|---|---|
-| `figs/main_comparison.png` | Full vs. EASY-EP vs. ours, accuracy and size, 5 models | Headline |
-| `figs/slides/slide3_ours_vs_easyep.png` | Full vs. EASY-EP vs. ours on Qwen3-30B (math k64/k48, science, medical) | Headline |
+| `figs/main_comparison.png` | Full vs. EASY-EP vs. our method, accuracy and size, 5 models | Headline |
+| `figs/slides/slide3_ours_vs_easyep.png` | Full vs. EASY-EP vs. our method on Qwen3-30B (math k64/k48, science, medical) | Headline |
 | `figs/slides/slide8_min_memory_95pct.png` | Smallest Qwen3-30B keeping ≥95% of full math accuracy | Headline |
 | `figs/slides/slide7_accuracy_vs_size.png` | AIME 2024 accuracy vs. size, all approaches | Headline |
 | `figs/slides/slide5_ablation_8gb.png` | 2×2 GPTQ × heal at 8.8 GB | Why each step matters |
 | `figs/gptq_domains.png` | Domain vs. WikiText GPTQ vs. RTN (14.5 GB) | Why each step matters |
-| `figs/slides/slide4_matched_8gb_vs_easyep.png` | 8.8 GB: EASY-EP + 3-bit vs. ours on 5 benchmarks | Generalization |
+| `figs/slides/slide4_matched_8gb_vs_easyep.png` | 8.8 GB: EASY-EP + 3-bit vs. our method on 5 benchmarks | Generalization |
 | `figs/small_models_compression.png` | Small MoEs + runtime VRAM fit | Cross-architecture |
 | `figs/frontier_6models_grid.png` | Accuracy vs. size, 6 models | Cross-architecture |
 | `figs/olmoe_2d_frontier.png` | OLMoE experts × bits grid | Cross-architecture |

@@ -69,7 +69,7 @@ def page1_pruning_50pct(df: pd.DataFrame, out: Path, pdf: PdfPages):
         ax.bar_label(bars, fmt="%.1f", padding=2, fontsize=8)
 
     ax.set_ylabel("Accuracy (%)")
-    ax.set_title("Accuracy After Pruning 50% of Experts")
+    ax.set_title("Qwen3-30B-A3B: accuracy after pruning 50% of experts")
     ax.set_xticks(x, [g[0] for g in groups])
     ax.set_ylim(0, 102)
     ax.legend()
@@ -104,7 +104,7 @@ def page2_router_healing(dfq: pd.DataFrame, out: Path, pdf: PdfPages):
 
     ax.axhline(full_acc, color="black", linestyle="--", linewidth=1.0, label=f"Full Model ({full_acc:.1f}%)")
     ax.set_ylabel("Math Accuracy (%)")
-    ax.set_title("Math Accuracy Before and After Router Fine-Tuning")
+    ax.set_title("Qwen3-30B-A3B: math accuracy before and after router fine-tuning")
     ax.set_xticks(x, [c[0] for c in configs])
     ax.set_ylim(0, 90)
     ax.legend(loc="upper right")
@@ -144,15 +144,15 @@ def page3_ours_vs_easyep_fullprec(dfq: pd.DataFrame, out: Path, pdf: PdfPages):
     width = 0.25
     fig, ax = plt.subplots(figsize=(8.4, 4.8))
 
-    b1 = ax.bar(x - width, full_vals, width, label="Full Model (61.1 GB)")
-    b2 = ax.bar(x, easyep_vals, width, label="EASY-EP (24.8–32.1 GB)")
-    b3 = ax.bar(x + width, ours_vals, width, label="Our Method (7.4–8.8 GB, ~3.5x smaller)")
+    b1 = ax.bar(x - width, full_vals, width, label="Full model")
+    b2 = ax.bar(x, easyep_vals, width, label="EASY-EP")
+    b3 = ax.bar(x + width, ours_vals, width, label="Our method")
     ax.bar_label(b1, fmt="%.1f", padding=2, fontsize=8.5)
     ax.bar_label(b2, fmt="%.1f", padding=2, fontsize=8.5)
     ax.bar_label(b3, fmt="%.1f", padding=2, fontsize=8.5)
 
     ax.set_ylabel("Accuracy (%)")
-    ax.set_title("Our Method vs. EASY-EP: Higher or Matched Accuracy at ~3.5x Less Memory")
+    ax.set_title("Qwen3-30B-A3B: our method vs. EASY-EP, higher or matched accuracy at ~3.5x less memory\n(61.1 / 24.8–32.1 / 7.4–8.8 GB)")
     ax.set_xticks(x, groups)
     ax.set_ylim(0, 108)
     ax.legend(loc="upper left")
@@ -190,15 +190,15 @@ def page4_matched_8gb_5benches(dfq: pd.DataFrame, out: Path, pdf: PdfPages):
     width = 0.25
     fig, ax = plt.subplots(figsize=(8.6, 4.8))
 
-    b1 = ax.bar(x - width, full_vals, width, label="Full Model (61.1 GB)")
-    b2 = ax.bar(x, easyep_q3, width, label="EASY-EP + Standard 3-Bit (8.8 GB)")
-    b3 = ax.bar(x + width, ours, width, label="Our Method (8.8 GB)")
+    b1 = ax.bar(x - width, full_vals, width, label="Full model, 61.1 GB")
+    b2 = ax.bar(x, easyep_q3, width, label="EASY-EP + standard 3-bit, 8.8 GB")
+    b3 = ax.bar(x + width, ours, width, label="Our method, 8.8 GB")
     ax.bar_label(b1, fmt="%.1f", padding=2, fontsize=8.3)
     ax.bar_label(b2, fmt="%.1f", padding=2, fontsize=8.3)
     ax.bar_label(b3, fmt="%.1f", padding=2, fontsize=8.3)
 
     ax.set_ylabel("Accuracy (%)")
-    ax.set_title("Matched Memory (8.8 GB): EASY-EP + 3-Bit vs. Our Method")
+    ax.set_title("Qwen3-30B-A3B at matched memory (8.8 GB): EASY-EP + 3-bit vs. our method")
     ax.set_xticks(x, groups)
     ax.set_ylim(45, 114)
     ax.legend(loc="upper left")
@@ -223,7 +223,7 @@ def page5_combined_synergy(dfq: pd.DataFrame, out: Path, pdf: PdfPages):
             _mean(dfq, "math_easyep_k64_q3_heal-router-200", math_b),
             _mean(dfq, "science_easyep_k64_q3_heal-router-200", ["gpqa_diamond"]),
         ]),
-        ("Our Method (EASY-EP + GPTQ + Router)", [
+        ("Our method", [
             _mean(dfq, "math_easyep_k64_g3-math-160k_heal-router-200", math_b),
             _mean(dfq, "science_easyep_k64_g3-science-160k_heal-router-200", ["gpqa_diamond"]),
         ]),
@@ -239,7 +239,7 @@ def page5_combined_synergy(dfq: pd.DataFrame, out: Path, pdf: PdfPages):
         ax.bar_label(bars, fmt="%.1f", padding=2, fontsize=9)
 
     ax.set_ylabel("Accuracy (%)")
-    ax.set_title("Ablation at 8.8 GB: Why Both Domain GPTQ and Router Fine-Tuning Matter")
+    ax.set_title("Qwen3-30B-A3B ablation at 8.8 GB: why both domain GPTQ and router fine-tuning matter")
     ax.set_xticks(x, groups)
     ax.set_ylim(54, 69)
     ax.legend(loc="upper right", fontsize=8.5)
@@ -251,22 +251,22 @@ def page5_combined_synergy(dfq: pd.DataFrame, out: Path, pdf: PdfPages):
 def page6_low_memory_comparison(dfq: pd.DataFrame, out: Path, pdf: PdfPages):
     groups = ["Math (AIME 2024)", "Science (GPQA)", "Medical (MedQA)"]
     series = [
-        ("Full Model (61.1 GB)", [
+        ("Full model, 61.1 GB", [
             _mean(dfq, "full", ["aime24"]),
             _mean(dfq, "full", ["gpqa_diamond"]),
             _mean(dfq, "full", ["medqa_test"]),
         ]),
-        ("2-Bit Quantization Only (10.8 GB)", [
+        ("2-bit quantization only, 10.8 GB", [
             _mean(dfq, "full_q2", ["aime24"]),
             _mean(dfq, "full_g2-science-160k", ["gpqa_diamond"]),
             _mean(dfq, "full_g2-medical-57k", ["medqa_test"]),
         ]),
-        ("EASY-EP + Standard 3-Bit (8.8 GB)", [
+        ("EASY-EP + standard 3-bit, 8.8 GB", [
             _mean(dfq, "math_easyep_k64_q3", ["aime24"]),
             _mean(dfq, "science_easyep_k64_q3", ["gpqa_diamond"]),
             _mean(dfq, "medical_easyep_k64_q3", ["medqa_test"]),
         ]),
-        ("Our Method (8.8 GB)", [
+        ("Our method, 8.8 GB", [
             _mean(dfq, "math_easyep_k64_g3-math-160k_heal-router-200", ["aime24"]),
             _mean(dfq, "science_easyep_k64_g3-science-160k_heal-router-200", ["gpqa_diamond"]),
             _mean(dfq, "medical_easyep_k64_g3-medical-160k_heal-router-200", ["medqa_test"]),
@@ -283,7 +283,7 @@ def page6_low_memory_comparison(dfq: pd.DataFrame, out: Path, pdf: PdfPages):
         ax.bar_label(bars, fmt="%.1f", padding=2, fontsize=8.5)
 
     ax.set_ylabel("Accuracy (%)")
-    ax.set_title("Low-Memory Comparison (~9–11 GB): Quantization Only vs. EASY-EP vs. Ours")
+    ax.set_title("Qwen3-30B-A3B at ~9–11 GB: quantization only vs. EASY-EP vs. our method")
     ax.set_xticks(x, groups)
     ax.set_ylim(0, 112)
     ax.legend(loc="upper left", ncol=2, fontsize=8.5)
@@ -307,19 +307,19 @@ def page7_accuracy_vs_size(dfq: pd.DataFrame, out: Path, pdf: PdfPages):
     ours = _pts(["math_easyep_k48_g3-math-160k_heal-router-200", "math_easyep_k64_g3-math-160k_heal-router-200"])
 
     fig, ax = plt.subplots(figsize=(8.2, 4.8))
-    ax.plot([p[0] for p in easyep_only], [p[1] for p in easyep_only], marker="o", label="EASY-EP (Pruning Only)")
+    ax.plot([p[0] for p in easyep_only], [p[1] for p in easyep_only], marker="o", label="EASY-EP")
     ax.plot([p[0] for p in quant_only], [p[1] for p in quant_only], marker="s", label="Quantization Only (8 / 4 / 3 / 2-bit)")
     ax.plot([p[0] for p in easyep_rtn], [p[1] for p in easyep_rtn], marker="^", label="EASY-EP + Standard Quantization")
     ax.plot([p[0] for p in ours], [p[1] for p in ours], marker="D", linewidth=2.2,
-            label="Our Method (EASY-EP + GPTQ + Router)")
+            label="Our method")
 
-    ax.annotate("Our Method\n8.8 GB (79.6%)", ours[1], xytext=(0, 8), textcoords="offset points", ha="center", fontsize=8.5)
+    ax.annotate("Our method\n8.8 GB (79.6%)", ours[1], xytext=(0, 8), textcoords="offset points", ha="center", fontsize=8.5)
     ax.annotate("7.4 GB (75.4%)", ours[0], xytext=(-2, -16), textcoords="offset points", ha="center", fontsize=8.5)
     ax.annotate("2-bit Only\n10.8 GB (14.2%)", quant_only[0], xytext=(-8, 0), textcoords="offset points", ha="right", va="center", fontsize=8.5)
 
     ax.set_xlabel("Model Size (GB)")
     ax.set_ylabel("AIME 2024 Accuracy (%)")
-    ax.set_title("Math Accuracy (AIME 2024) vs. Model Size: EASY-EP vs. Our Method")
+    ax.set_title("Qwen3-30B-A3B: math accuracy (AIME 2024) vs. model size, EASY-EP vs. our method")
     ax.set_xlim(1, 65)
     ax.set_ylim(-2, 95)
     ax.legend(loc="lower right")
@@ -334,10 +334,10 @@ def page8_min_memory_95pct(dfq: pd.DataFrame, out: Path, pdf: PdfPages):
 
     entries = [
         ("Full Model", "full"),
-        ("EASY-EP\n(Pruning Only)", "math_easyep_k80"),
+        ("EASY-EP", "math_easyep_k80"),
         ("Quantization\nOnly (3-bit)", "full_g3-math-160k"),
         ("EASY-EP +\nStandard 3-Bit", "math_easyep_k96_q3"),
-        ("Our Method", "math_easyep_k64_g3-math-160k_heal-router-200"),
+        ("Our method", "math_easyep_k64_g3-math-160k_heal-router-200"),
     ]
 
     labels = [e[0] for e in entries]
@@ -355,7 +355,7 @@ def page8_min_memory_95pct(dfq: pd.DataFrame, out: Path, pdf: PdfPages):
     ax.bar_label(bars, labels=bar_labels, padding=3, fontsize=8.3)
 
     ax.set_ylabel("Model Size (GB) — Lower Is Better")
-    ax.set_title("Smallest Model Retaining >= 95% of Full Math Accuracy (>= 64.3%)")
+    ax.set_title("Qwen3-30B-A3B: smallest model retaining >= 95% of full math accuracy (>= 64.3%)")
     ax.set_xticks(x, labels)
     ax.set_ylim(0, 72)
     _save(fig, out, "slide8_min_memory_95pct", pdf)
@@ -380,9 +380,9 @@ def page9_scaling_235b(out: Path, pdf: PdfPages):
     width = 0.20
     fig, ax = plt.subplots(figsize=(8.6, 4.8))
 
-    b1 = ax.bar(x - 1.5 * width, full_vals, width, label="Full Model (470 GB)")
-    b2 = ax.bar(x - 0.5 * width, pruned_vals, width, label="EASY-EP 62.5% Pruned (185 GB)")
-    b3 = ax.bar(x + 0.5 * width, healed_vals, width, label="EASY-EP + Router Heal (185 GB)")
+    b1 = ax.bar(x - 1.5 * width, full_vals, width, label="Full model, 470 GB")
+    b2 = ax.bar(x - 0.5 * width, pruned_vals, width, label="EASY-EP, 62.5% pruned, 185 GB")
+    b3 = ax.bar(x + 0.5 * width, healed_vals, width, label="EASY-EP + router fix, 185 GB")
     b4 = ax.bar(x + 1.5 * width, gating_vals, width, label="Gating/Freq + Heal (0.0%)")
     for bars in (b1, b2, b3, b4):
         ax.bar_label(bars, fmt="%.1f", padding=2, fontsize=8)
