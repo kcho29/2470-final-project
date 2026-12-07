@@ -148,7 +148,7 @@ flowchart LR
 
 ## Headline numbers
 
-| Model | Domain (test) | Full model | EASY-EP (pruning only) | Our method |
+| Model | Domain (test) | Full model | EASY-EP | Our method |
 |---|---|---|---|---|
 | Qwen3-30B | Math (AIME/HMMT) | 67.6% · 61.1 GB | 62.2% · 32.1 GB | **64.6% · 8.8 GB** |
 | Qwen3-30B | Science (GPQA-Diamond) | 63.3% · 61.1 GB | 63.0% · 32.1 GB | **63.4% · 8.8 GB** |

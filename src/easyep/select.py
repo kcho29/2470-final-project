@@ -50,6 +50,9 @@ def mix(score_list: list[np.ndarray]) -> np.ndarray:
 
 def topm(score: np.ndarray, m: int) -> list[list[int]]:
     """Top-m experts per layer, returned sorted by original expert index (so pruned order is stable)."""
+    if not np.isfinite(score).all():
+        bad = np.where(~np.isfinite(score).all(axis=1))[0].tolist()
+        raise ValueError(f"[select] non-finite scores at layers {bad}")
     # stable argsort on -score; ties broken by lower expert index
     order = np.argsort(-score, axis=1, kind="stable")[:, :m]
     return [sorted(row.tolist()) for row in order]
