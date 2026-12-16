@@ -1,0 +1,9 @@
+model,benchmark,n_questions,accuracy_pct,truncated_pct,mean_output_tokens
+Full Qwen3-30B,humaneval,164,92.07,3.66,3433.7
+Full Qwen3-30B,mbpp,257,82.88,1.95,2835.9
+Math-pruned (64 experts),humaneval,164,1.83,46.34,8737.4
+Math-pruned (64 experts),mbpp,257,0.0,43.58,8060.2
+Math-pruned + GPTQ + router healing,humaneval,164,0.61,18.29,5475.7
+Math-pruned + GPTQ + router healing,mbpp,257,0.0,36.96,7490.5
+Code-pruned + GPTQ + router healing,humaneval,164,87.8,7.32,4176.7
+Code-pruned + GPTQ + router healing,mbpp,257,76.65,5.84,3526.1
