@@ -1,0 +1,409 @@
+{
+  "k": 48,
+  "seed_dirs": {
+    "easyep_olmoe_seed0": "/oscar/scratch/jwung/easyep_olmoe_seed0",
+    "easyep_olmoe_seed1": "/oscar/scratch/jwung/easyep_olmoe_seed1",
+    "easyep_olmoe_seed2": "/oscar/scratch/jwung/easyep_olmoe_seed2"
+  },
+  "tokens": {
+    "easyep_olmoe_seed0": {
+      "n_examples": 300,
+      "total_tokens": 110469,
+      "completion_tokens": 84277
+    },
+    "easyep_olmoe_seed1": {
+      "n_examples": 300,
+      "total_tokens": 110805,
+      "completion_tokens": 84340
+    },
+    "easyep_olmoe_seed2": {
+      "n_examples": 300,
+      "total_tokens": 115265,
+      "completion_tokens": 89274
+    }
+  },
+  "problem_overlap": {
+    "easyep_olmoe_seed0 vs easyep_olmoe_seed1": {
+      "shared": 13,
+      "expected_by_chance": 12.0
+    },
+    "easyep_olmoe_seed0 vs easyep_olmoe_seed2": {
+      "shared": 6,
+      "expected_by_chance": 12.0
+    },
+    "easyep_olmoe_seed1 vs easyep_olmoe_seed2": {
+      "shared": 12,
+      "expected_by_chance": 12.0
+    }
+  },
+  "expert_overlap_between_seeds": {
+    "easyep_olmoe_seed0 vs easyep_olmoe_seed1": {
+      "mean_shared": 47.4375,
+      "min_shared": 46,
+      "max_shared": 48,
+      "mean_fraction": 0.98828125,
+      "per_layer": [
+        47,
+        46,
+        46,
+        48,
+        48,
+        48,
+        47,
+        47,
+        48,
+        48,
+        47,
+        48,
+        48,
+        47,
+        48,
+        48
+      ]
+    },
+    "easyep_olmoe_seed0 vs easyep_olmoe_seed2": {
+      "mean_shared": 47.3125,
+      "min_shared": 45,
+      "max_shared": 48,
+      "mean_fraction": 0.9856770833333334,
+      "per_layer": [
+        46,
+        45,
+        46,
+        48,
+        47,
+        48,
+        47,
+        48,
+        48,
+        48,
+        48,
+        48,
+        48,
+        47,
+        47,
+        48
+      ]
+    },
+    "easyep_olmoe_seed1 vs easyep_olmoe_seed2": {
+      "mean_shared": 47.4375,
+      "min_shared": 46,
+      "max_shared": 48,
+      "mean_fraction": 0.98828125,
+      "per_layer": [
+        47,
+        46,
+        47,
+        48,
+        47,
+        48,
+        47,
+        47,
+        48,
+        48,
+        47,
+        48,
+        48,
+        48,
+        47,
+        48
+      ]
+    }
+  },
+  "subset_vs_all": {
+    "easyep_olmoe_seed0": {
+      "10": {
+        "mean_shared": 46.4375,
+        "min_shared": 44,
+        "max_shared": 48,
+        "mean_fraction": 0.9674479166666666,
+        "per_layer": [
+          46,
+          45,
+          44,
+          47,
+          48,
+          47,
+          46,
+          45,
+          48,
+          48,
+          46,
+          46,
+          47,
+          47,
+          46,
+          47
+        ]
+      },
+      "25": {
+        "mean_shared": 46.6875,
+        "min_shared": 45,
+        "max_shared": 48,
+        "mean_fraction": 0.97265625,
+        "per_layer": [
+          46,
+          45,
+          45,
+          48,
+          47,
+          47,
+          46,
+          46,
+          47,
+          48,
+          46,
+          47,
+          47,
+          48,
+          47,
+          47
+        ]
+      },
+      "50": {
+        "mean_shared": 47.1875,
+        "min_shared": 45,
+        "max_shared": 48,
+        "mean_fraction": 0.9830729166666666,
+        "per_layer": [
+          46,
+          45,
+          46,
+          48,
+          48,
+          47,
+          47,
+          47,
+          47,
+          48,
+          47,
+          48,
+          48,
+          48,
+          47,
+          48
+        ]
+      },
+      "100": {
+        "mean_shared": 47.25,
+        "min_shared": 46,
+        "max_shared": 48,
+        "mean_fraction": 0.984375,
+        "per_layer": [
+          47,
+          46,
+          46,
+          48,
+          48,
+          48,
+          47,
+          47,
+          47,
+          48,
+          47,
+          47,
+          48,
+          47,
+          47,
+          48
+        ]
+      }
+    },
+    "easyep_olmoe_seed1": {
+      "10": {
+        "mean_shared": 46.5,
+        "min_shared": 44,
+        "max_shared": 48,
+        "mean_fraction": 0.96875,
+        "per_layer": [
+          47,
+          44,
+          47,
+          47,
+          46,
+          46,
+          47,
+          45,
+          47,
+          48,
+          46,
+          48,
+          47,
+          47,
+          46,
+          46
+        ]
+      },
+      "25": {
+        "mean_shared": 47.0,
+        "min_shared": 44,
+        "max_shared": 48,
+        "mean_fraction": 0.9791666666666666,
+        "per_layer": [
+          46,
+          44,
+          48,
+          48,
+          47,
+          47,
+          47,
+          46,
+          47,
+          48,
+          47,
+          48,
+          47,
+          48,
+          47,
+          47
+        ]
+      },
+      "50": {
+        "mean_shared": 47.375,
+        "min_shared": 46,
+        "max_shared": 48,
+        "mean_fraction": 0.9869791666666666,
+        "per_layer": [
+          46,
+          47,
+          48,
+          48,
+          47,
+          48,
+          47,
+          46,
+          47,
+          48,
+          47,
+          48,
+          48,
+          48,
+          48,
+          47
+        ]
+      },
+      "100": {
+        "mean_shared": 47.5625,
+        "min_shared": 46,
+        "max_shared": 48,
+        "mean_fraction": 0.9908854166666666,
+        "per_layer": [
+          47,
+          47,
+          48,
+          48,
+          47,
+          48,
+          47,
+          46,
+          48,
+          48,
+          48,
+          48,
+          48,
+          47,
+          48,
+          48
+        ]
+      }
+    },
+    "easyep_olmoe_seed2": {
+      "10": {
+        "mean_shared": 46.25,
+        "min_shared": 44,
+        "max_shared": 48,
+        "mean_fraction": 0.9635416666666666,
+        "per_layer": [
+          44,
+          45,
+          45,
+          47,
+          48,
+          46,
+          46,
+          46,
+          48,
+          47,
+          44,
+          48,
+          47,
+          46,
+          47,
+          46
+        ]
+      },
+      "25": {
+        "mean_shared": 46.875,
+        "min_shared": 45,
+        "max_shared": 48,
+        "mean_fraction": 0.9765625,
+        "per_layer": [
+          46,
+          46,
+          45,
+          48,
+          48,
+          48,
+          46,
+          47,
+          48,
+          48,
+          47,
+          48,
+          47,
+          46,
+          47,
+          45
+        ]
+      },
+      "50": {
+        "mean_shared": 47.1875,
+        "min_shared": 46,
+        "max_shared": 48,
+        "mean_fraction": 0.9830729166666666,
+        "per_layer": [
+          46,
+          47,
+          46,
+          48,
+          48,
+          48,
+          46,
+          47,
+          47,
+          48,
+          47,
+          48,
+          47,
+          47,
+          48,
+          47
+        ]
+      },
+      "100": {
+        "mean_shared": 47.375,
+        "min_shared": 46,
+        "max_shared": 48,
+        "mean_fraction": 0.9869791666666666,
+        "per_layer": [
+          46,
+          48,
+          47,
+          47,
+          48,
+          48,
+          47,
+          48,
+          47,
+          48,
+          47,
+          48,
+          47,
+          47,
+          48,
+          47
+        ]
+      }
+    }
+  }
+}

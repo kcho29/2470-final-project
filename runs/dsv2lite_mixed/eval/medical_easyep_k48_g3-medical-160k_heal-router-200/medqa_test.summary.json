@@ -1,0 +1,15 @@
+{
+  "tag": "medical_easyep_k48_g3-medical-160k_heal-router-200",
+  "model": "/dev/shm/easyep_dsv2lite_mixed-10667959/medical_easyep_k48_g3-medical-160k_heal-router-200.healed",
+  "bench": "medqa_test",
+  "n": 1,
+  "num_problems": 1273,
+  "pass@1": 25.76590730557737,
+  "mean_tokens": 376.197172034564,
+  "truncated_frac": 0.003142183817753339,
+  "batch_gen_seconds": 158.24204921722412,
+  "batch_output_tok_per_s": 3026.3700601007727,
+  "batch_benches": [
+    "medqa_test"
+  ]
+}

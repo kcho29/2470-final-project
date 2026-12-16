@@ -1,0 +1,16 @@
+{
+  "tag": "mix-science-medical_easyep_k48_g3-mix-science-medical-160k_heal-router-200",
+  "model": "/dev/shm/easyep_dsv2lite_mixed-10667959/mix-science-medical_easyep_k48_g3-mix-science-medical-160k_heal-router-200.healed",
+  "bench": "gpqa_diamond",
+  "n": 1,
+  "num_problems": 198,
+  "pass@1": 18.181818181818183,
+  "mean_tokens": 697.7424242424242,
+  "truncated_frac": 0.025252525252525252,
+  "batch_gen_seconds": 194.16637110710144,
+  "batch_output_tok_per_s": 3376.521877922772,
+  "batch_benches": [
+    "gpqa_diamond",
+    "medqa_test"
+  ]
+}

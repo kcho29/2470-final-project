@@ -1,0 +1,15 @@
+{
+  "tag": "science_easyep_k48_g3-science-160k_heal-router-200",
+  "model": "/dev/shm/easyep_dsv2lite_mixed-10667959/science_easyep_k48_g3-science-160k_heal-router-200.healed",
+  "bench": "gpqa_diamond",
+  "n": 1,
+  "num_problems": 198,
+  "pass@1": 18.68686868686869,
+  "mean_tokens": 687.6818181818181,
+  "truncated_frac": 0.020202020202020204,
+  "batch_gen_seconds": 107.03445053100586,
+  "batch_output_tok_per_s": 1272.123127876073,
+  "batch_benches": [
+    "gpqa_diamond"
+  ]
+}

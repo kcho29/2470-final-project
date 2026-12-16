@@ -1,0 +1,20 @@
+{
+  "tag": "full",
+  "model": "deepseek-ai/DeepSeek-V2-Lite-Chat",
+  "bench": "gpqa_diamond",
+  "n": 1,
+  "num_problems": 198,
+  "pass@1": 17.67676767676768,
+  "mean_tokens": 714.929292929293,
+  "truncated_frac": 0.010101010101010102,
+  "batch_gen_seconds": 425.6209490299225,
+  "batch_output_tok_per_s": 3377.686185975144,
+  "batch_benches": [
+    "gsm8k",
+    "math500",
+    "gpqa_diamond",
+    "medqa_test",
+    "humaneval",
+    "mbpp"
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "tag": "full",
+  "model": "allenai/OLMoE-1B-7B-0125-Instruct",
+  "bench": "gsm8k",
+  "n": 1,
+  "num_problems": 1319,
+  "pass@1": 64.44275966641395,
+  "mean_tokens": 305.434420015163,
+  "truncated_frac": 0.002274450341167551,
+  "batch_gen_seconds": 189.7425513267517,
+  "batch_output_tok_per_s": 4239.223065019436,
+  "batch_benches": [
+    "gsm8k",
+    "math500"
+  ]
+}
