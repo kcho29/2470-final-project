@@ -1,0 +1,11 @@
+model,domains_tested,full_accuracy_pct,easyep_accuracy_pct,ours_accuracy_pct,full_storage_gb,easyep_storage_gb,ours_storage_gb,ours_accuracy_retention_pct,ours_storage_reduction_pct,ours_compression_factor,ours_vs_easyep_accuracy_points,ours_vs_easyep_size_factor
+Qwen3-30B,"math, science, medicine, code",76.255,73.938,73.307,61.06,32.075,8.787,96.13,85.61,6.95,-0.63,3.65
+Qwen4-35B,"math, science, medicine, code",87.595,87.576,84.736,70.075,37.863,11.968,96.74,82.92,5.86,-2.84,3.16
+MiniCPM5-15B,"math, science, medicine, code",86.237,72.791,77.484,30.005,16.416,5.397,89.85,82.01,5.56,4.69,3.04
+LFM2.5-8B,"math, science, medicine, code",62.258,59.019,57.405,16.936,13.06,3.721,92.21,78.03,4.55,-1.61,3.51
+GPT-OSS-20B,"math, science, medicine, code",77.85,74.26,68.014,13.761,8.678,7.533,87.37,45.26,1.83,-6.25,1.15
+OLMoE-1B-7B,math,44.693,40.381,39.705,13.84,10.6,2.855,88.84,79.37,4.85,-0.68,3.71
+Moonlight-16B,math + code,72.834,72.651,65.383,31.849,24.597,7.089,89.77,77.74,4.49,-7.27,3.47
+DeepSeek-V2-Lite,math + code,48.616,37.335,38.258,31.342,24.09,6.582,78.69,79.0,4.76,0.92,3.66
+Mixtral-8x7B,math,58.145,51.297,48.036,94.12,71.392,16.522,82.61,82.45,5.7,-3.26,4.32
+Qwen3-235B,"math, science, medicine, code",82.73,54.424,77.695,470.2,188.825,60.633,93.91,87.1,7.75,23.27,3.11
