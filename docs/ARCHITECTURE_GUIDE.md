@@ -1,6 +1,6 @@
 # Codebase Architecture & Technical Reference
 
-This document explains how the `easyep` Python package (`src/easyep/`) works end-to-end: the mathematical formulation of each stage, how the package supports **6 distinct MoE architectures** without duplicating pipelines, the strict two-environment layout on Oscar, and the invariants enforced by `tests/`.
+This document explains how the `easyep` Python package (`src/easyep/`) works end-to-end: the mathematical formulation of each stage, how the package handles separate and fused expert layouts, the runtime environments on Oscar, and the invariants enforced by `tests/`.
 
 ---
 
@@ -11,7 +11,7 @@ Every stage in `src/easyep/` is exposed as a standalone CLI (`python -m easyep.<
 ```mermaid
 flowchart TB
     subgraph S0["0. Calibration Generation (.venv-vllm)"]
-        G1["generate.py --save-tokens<br/>25 domain prompts -> token IDs"]
+        G1["generate.py --save-tokens<br/>Domain prompts -> token IDs"]
     end
     subgraph S1["1. Scoring & Selection (.venv HF)"]
         SC["score.py<br/>Patched MoE forward -> scores/<domain>.npz"]
@@ -34,7 +34,7 @@ flowchart TB
 
 ---
 
-## 2. Multi-Architecture MoE Support (6 Families, 1 Unified Codebase)
+## 2. Multi-Architecture MoE Support
 
 Sparse MoE implementations in Hugging Face `transformers` differ in module naming, routing nonlinearity, shared experts, dense warm-up layers, and attention projection layouts. All core modules (`score.py`, `prune.py`, `quant.py`, `gptq.py`, `heal.py`) abstract over these differences using a shared inspection pattern:
 
@@ -46,6 +46,17 @@ Sparse MoE implementations in Hugging Face `transformers` differ in module namin
 | **DeepSeek-V2-Lite** | `n_routed_experts` (64), `num_experts_per_tok` (6) | `layer.mlp` (`gate`, `experts`, `shared_experts`) | `gate_proj`, `up_proj`, `down_proj` | Unnormalized Softmax (`DeepseekV2MoEGate`) | 2 (`shared_experts`) | 1 (`first_k_dense_replace=1`) | MLA (`q_proj`, `kv_a/b_proj`, `o_proj`) |
 | **Moonlight-16B** (`DeepSeek-V3` arch) | `n_routed_experts` (64), `num_experts_per_tok` (6) | `layer.mlp` (`gate`, `experts`, `shared_experts`) | `gate_proj`, `up_proj`, `down_proj` | Sigmoid + `e_score_correction_bias` (`DeepseekV3TopkRouter`) | 2 (`shared_experts`) | 1 (`first_k_dense_replace=1`) | MLA (`q_proj`, `kv_a/b_proj`, `o_proj`) |
 | **Qwen2-MoE** (supported & unit-tested) | `num_experts`, `num_experts_per_tok` | `layer.mlp` (`gate`, `experts`, `shared_expert`, `shared_expert_gate`) | `gate_proj`, `up_proj`, `down_proj` | Softmax | 1 gated (`shared_expert`) | 0 | GQA |
+
+The table covers the separate-expert layouts. The newer evaluation scripts also handle fused expert tensors:
+
+| Family | Checkpoint handling |
+|---|---|
+| **Qwen4-35B-A3B** | Text-MoE experts are stored in fused tensors. The loader selects the conditional-generation class, and pruning handles the text model's configuration and router tensors. |
+| **MiniCPM5-15B-A2.5B** | Fused expert weights and custom routing. The model-specific job provides newer Transformers and a vLLM image. |
+| **LFM2.5-8B-A1B** | Fused expert weights and custom routing. Scoring and healing use the model's supported Transformers release. |
+| **GPT-OSS-20B** | Fused expert weights use a transposed layout. The HF path dequantizes MXFP4 for scoring and compression. Full-model evaluation uses the official MXFP4 baseline. |
+
+Check [scoring and model loading](../src/easyep/score.py), [checkpoint pruning](../src/easyep/prune.py), and [fused-expert quantization and healing](../src/easyep/heal.py).
 
 ### Key Architectural Details Handled Automatically
 - **Router bias slicing (`prune.py`):** For DeepSeek-V3 / Moonlight, `prune.py` slices both the router weight (`gate.weight`) and `gate.e_score_correction_bias` alongside the kept expert indices so top-k routing after pruning is bit-exact with masking dropped logits to $-\infty$.
@@ -95,10 +106,10 @@ When pruning + 3-bit/2-bit quantization pushes `val_kl_after` into the Edge zone
 | Domain | Calibration Split (`score` / `gptq` / `heal`) | Evaluation Benchmark(s) | Grader (`grade.py`) |
 |---|---|---|---|
 | **Math (Competition)** | `aime23` (25–30 demos) | `aime24`, `aime25`, `hmmt25` | Symbolic/numeric `\boxed{}` extraction + SymPy equivalence |
-| **Math (Broad / Small MoE)** | `gsm8k_train` (25–128 demos) | `gsm8k` (1,319), `math500` (500) | `\boxed{}` / final numeric & SymPy grading |
+| **Math (Broad / Small MoE)** | `gsm8k_train` (count varies by run) | `gsm8k` (1,319), `math500` (500) | `\boxed{}` / final numeric & SymPy grading |
 | **Science** | `gpqa_main_nodiamond` (GPQA-Main minus Diamond) | `gpqa_diamond` (198) | Strict MCQ letter extraction |
 | **Medical** | `medqa_train` | `medqa_test` (1,273) | Strict MCQ letter extraction |
-| **Code (Python)** | `lcb_v3` (Qwen3-30B) or `mbpp_train` (120, Moonlight/DSV2) | `humaneval` (164), `mbpp` (257 sanitized) | Isolated `python -I` subprocess execution (`grade_code`, 5s timeout, `<think>` stripping, full + body-only HumanEval handling) |
+| **Code (Python)** | `lcb_v3` (release-v3 additions) or `mbpp_train` (Moonlight/DeepSeek-V2-Lite, 120) | `humaneval` (164), `mbpp` (257 sanitized) | Isolated `python -I` subprocess execution (`grade_code`, 5s timeout, `<think>` stripping, full + body-only HumanEval handling) |
 
 ---
 
@@ -107,35 +118,44 @@ When pruning + 3-bit/2-bit quantization pushes `val_kl_after` into the Edge zone
 | Module | Responsibility |
 |---|---|
 | `data.py` | Dataset loaders & leakage-free calibration/eval splits (`aime23`..`mbpp`) |
-| `generate.py` | vLLM inference (`T=0.6`, `top_p=0.95`, `top_k=20`, 32K ctx; `T=0.2` for code) + live grading |
-| `grade.py` | Math symbolic/numeric, MCQ, and sandboxed Python execution graders |
+| `generate.py` | vLLM inference and live grading. See job scripts for decoding and context settings. |
+| `grade.py` | Math symbolic/numeric, MCQ, and subprocess-based Python execution graders |
 | `regrade.py` | Re-grade existing `.jsonl` generations positionally without re-running vLLM |
-| `score.py` | Patched MoE forward recording 5 expert-importance statistics per demo across all 6 archs |
+| `score.py` | Patched MoE forward recording per-demo expert-importance statistics |
 | `select.py` | Expert selection algorithms (`easyep`, `gating`, `frequency`, `random`, ablations, mixed Eq. 4) |
 | `prune.py` | Safetensors checkpoint surgery producing physically smaller MoE checkpoints |
 | `quant.py` | Group-128 asymmetric RTN fake-quantization + exact analytic `model_bytes` |
 | `gptq.py` | Domain-calibrated sequential routed-Hessian GPTQ with chunking + Cholesky NaN fallback |
+| `pack_gptq.py` | Export packed asymmetric INT4 expert weights in the AWQ layout used by vLLM MoE WNA16 |
 | `heal.py` | Router, LoRA, `QuantScaleLinear` Scale-QAT, and `MasterNorm` healing (KL + teacher-free CE) |
 | `merge.py` | Expert permutation alignment & usage-weighted merging (negative result ablation) |
 | `snr.py` / `alloc.py` | Per-expert quantization functional SNR + Lagrangian mixed-precision bit allocation |
 | `divergence.py` / `div_analysis.py` | Phase 2 teacher-forced token TV/KL divergence & self-speculative drafting analysis |
 | `paired.py` / `predict.py` | Problem-level paired bootstrap significance tests & damage prediction |
 | `bench_speed.py` | Controlled same-GPU vLLM throughput benchmark (`runs/speed/`) |
-| `viz.py` / `viz_cross.py` / `viz_slides.py` | Rebuild all paper figures, 6-model cross-arch figures, CSVs, and slide deck assets |
+| `viz.py` / `viz_cross.py` / `viz_slides.py` | Rebuild all paper figures, cross-model figures, CSVs, and slide deck assets |
 
 ---
 
-## 6. Two-Environment Separation & Testing Invariants
+## 6. Environments and testing invariants
 
 | Environment | Python | Packages | Modules |
 |---|---|---|---|
 | `.venv` (`uv sync`) | 3.11 | `transformers<5`, PyTorch, matplotlib, pytest | `score`, `select`, `prune`, `quant`, `gptq`, `heal`, `divergence`, `viz*`, `tests/` |
 | `.venv-vllm` (`slurm/setup_env.sh`) | 3.12 | vLLM 0.32.0 + CUDA 12.9 `ptxas` | `generate` (calibration & eval), `bench_speed` |
 
-**Core invariants verified on CPU in ~3 seconds (`uv run pytest tests/`):**
+The table describes the default setup. Qwen4 and MiniCPM5 use model-specific Apptainer images and a newer
+Transformers environment. LFM2.5 and GPT-OSS also override the HF Python interpreter. Provision the required
+runtime before submitting these jobs. See [Qwen4](../slurm/qwen4_multidomain.sbatch),
+[MiniCPM5](../slurm/minicpm5_all.sbatch), [LFM2.5](../slurm/lfm25_all.sbatch), and
+[GPT-OSS](../slurm/gptoss20b_all.sbatch).
+
+**CPU checks (`uv run pytest tests/`):**
+
 1. **Bit-exact pruning equivalence:** Running the physically pruned checkpoint equals masking dropped experts' router logits to $-\infty$ in the full model (`test_tiny.py`).
 2. **Bit-exact scoring forward:** Patched MoE scoring hooks produce outputs identical to unpatched `transformers` forward passes.
 3. **Fake-quant parity:** `quant.py` checkpoint fake-quantization agrees exactly with `divergence.ExpertQuantizer` in-place quantization.
 4. **Scale-QAT grid fidelity:** `QuantScaleLinear` keeps every weight strictly on the $b$-bit integer grid with `fp16` scales (`test_scale_qat_and_norms_stay_on_quant_grid`).
 5. **Multi-architecture end-to-end tests:** Synthetic tiny models verify `Qwen3Moe`, `Olmoe`, `Qwen2Moe`, `Mixtral`, and `DeepseekV3` (Moonlight) through `score → select → prune → quant → gptq → heal`.
-6. **Sandboxed code grading:** Verified for HumanEval (full def + body-only + `<think>` tags) and MBPP (imports + assertions + infinite-loop timeout).
+6. **Code grading:** Verified for HumanEval (full definition, function body, and `<think>` tags) and MBPP (imports, assertions, and timeout handling). `python -I` isolates Python startup and import settings. Use an execution environment with OS-level isolation when running untrusted generated programs.
+7. **Fused MoE paths:** Synthetic fixtures exercise newer router and fused-weight handling in [test_qwen4.py](../tests/test_qwen4.py).

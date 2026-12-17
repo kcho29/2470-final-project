@@ -1866,9 +1866,17 @@ def _domain_pair(roots: dict[str, Path], name: str) -> dict | None:
         full.append(_mean_bench(roots[arch], "full", b))
     if None in ours + off:
         return None
-    return {"labels": labels + ["Average"], "ours": ours + [row["acc"][2]], "off": off + [row["official"]["acc"]],
+    pair = {"labels": labels + ["Average"], "ours": ours + [row["acc"][2]], "off": off + [row["official"]["acc"]],
             "full": full + [row["acc"][0]], "ours_gb": row["gb"][2], "off_gb": row["official"]["gb"],
             "off_label": o["label"], "wins": sum(a > b for a, b in zip(ours, off)), "n": len(ours)}
+    # When the smaller release is itself one of our models (Qwen3-30B for Qwen3-235B), add our method applied to it.
+    small = next((r for r in _blended_rows(roots) if r["arch"] == o.get("root")), None)
+    small_spec = next((sp for _, a, sp in MAIN_SPECS if a == o.get("root")), None)
+    if small and small_spec and [d for d, *_ in small_spec] == [d for d, *_ in spec]:
+        so = [_mean_bench(roots[small["arch"]], _main_tag(2, d, k, t, small["arch"]), b) for d, k, t, b in small_spec]
+        if None not in so:
+            pair.update(small_ours=so + [small["acc"][2]], small_gb=small["gb"][2], small_name=small["name"])
+    return pair
 
 
 def plot_talk_big_vs_small(roots: dict[str, Path], out: Path) -> None:
@@ -1886,9 +1894,18 @@ def plot_talk_big_vs_small(roots: dict[str, Path], out: Path) -> None:
         ax.bar(x - w / 2, p["off"], w * 0.94, color=OFFICIAL_COLOR, zorder=3, label=f"{off_label} ({p['off_gb']:.1f} GB)")
         ax.bar(x + w / 2, p["ours"], w * 0.94, color=GREEN, zorder=3, label=f"{name}, our method ({p['ours_gb']:.1f} GB)")
         ax.scatter(x + w / 2, p["full"], marker="_", s=420, color=BLUE, linewidths=2.2, zorder=4, label=f"Full {name} (reference)")
+        small = p.get("small_ours")
+        if small:  # our method on the smaller release: a diamond on its bar, value just below
+            ax.scatter(x - w / 2, small, marker="D", s=70, facecolor="white", edgecolor=GREEN, linewidths=1.8, zorder=6,
+                       label=f"{p['small_name']}, our method ({p['small_gb']:.1f} GB)")
+            for xx, v in zip(x, small):
+                ax.text(xx - w / 2, v - 2.6, f"{v:.1f}", ha="center", va="top", fontsize=8.5, color="white",
+                        fontweight="bold", zorder=6)
         for xx, a, b in zip(x, p["off"], p["ours"]):
-            for bx, v in ((xx - w / 2, a), (xx + w / 2, b)):
-                ax.text(bx, v - 1.5, f"{v:.1f}", ha="center", va="top", fontsize=9, color="white", fontweight="bold", zorder=5)
+            # with a diamond on the purple bar, its own value moves to the bar's base
+            ax.text(xx - w / 2, 1.5 if small else a - 1.5, f"{a:.1f}", ha="center", va="bottom" if small else "top",
+                    fontsize=9, color="white", fontweight="bold", zorder=5)
+            ax.text(xx + w / 2, b - 1.5, f"{b:.1f}", ha="center", va="top", fontsize=9, color="white", fontweight="bold", zorder=5)
         ax.axvline(len(p["labels"]) - 1.5, color="#bbbbbb", linewidth=1.0, zorder=1)
         ax.set_xticks(x)
         ax.set_xticklabels(p["labels"], fontsize=11)
@@ -1897,8 +1914,13 @@ def plot_talk_big_vs_small(roots: dict[str, Path], out: Path) -> None:
         _soft_grid(ax)
         ax.grid(axis="x", visible=False)
         hs, ls = ax.get_legend_handles_labels()
-        hs, ls = hs[1:] + hs[:1], ls[1:] + ls[:1]  # bars first, the full-model tick last
-        ax.legend(hs, ls, loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=3, frameon=False, fontsize=9.5)
+        # bars first, then the full-model tick, then the diamond (if any)
+        def _rank(lbl: str) -> int:
+            return 2 if small and lbl.startswith(p["small_name"] + ",") else 1 if lbl.startswith("Full ") else 0
+        order = sorted(range(len(ls)), key=lambda i: (_rank(ls[i]), i))
+        hs, ls = [hs[i] for i in order], [ls[i] for i in order]
+        ax.legend(hs, ls, loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=len(ls), frameon=False,
+                  fontsize=9.5 if len(ls) <= 3 else 8.8)
         d = round(p["ours"][-1], 1) - round(p["off"][-1], 1)  # match the bar labels
         ratio = p["off_gb"] / p["ours_gb"]
         if ratio < 1.25:  # about the same size: the domain count is the headline
@@ -1911,10 +1933,82 @@ def plot_talk_big_vs_small(roots: dict[str, Path], out: Path) -> None:
         ax.set_title(ttl, fontsize=12, pad=26)
     fig.suptitle("A big model compressed with our method vs. a smaller official release of the same size", fontsize=13.5, y=1.01)
     fig.text(0.5, -0.01, "Math: AIME 2024/2025 + HMMT 2025; science: GPQA-Diamond; medicine: MedQA; code: HumanEval + MBPP. "
-             "Average = equal-weight mean of the four.\n" + Q235_BUDGET_NOTE.replace("; EASY-EP: 48 for every domain (the only budget run)", ""),
+             "Average = equal-weight mean of the four.\n" + Q235_BUDGET_NOTE.replace("; EASY-EP: 48 for every domain (the only budget run)", "")
+             + "\nQwen3-30B, our method (diamonds): 64 of 128 experts for every domain.",
              ha="center", va="top", fontsize=8, color=GRAY)
     fig.tight_layout()
     _save(fig, out, "talk_big_vs_small")
+
+
+# Out-of-domain code: math specialists (16-bit EASY-EP, and our 3-bit + heal) scored on HumanEval + MBPP, next to our
+# code specialist. Only these three models have math specialists scored on code. The 16-bit math run with code evals is
+# 64 of 128 experts on Qwen3-30B but 32 of 64 on Moonlight and DeepSeek-V2-Lite (their 48-of-64 16-bit run has none).
+OOD_CODE_SPECS = [
+    ("Qwen3-30B", "q30b", "0 shared experts", ["math_easyep_k64", "math_easyep_k64_g3-math-160k_heal-router-200",
+                                               "code_easyep_k64_g3-code-160k_heal-router-200"]),
+    ("Moonlight-16B", "moonlight", "2 shared experts", ["math_easyep_k32", "math_easyep_k48_g3-math-160k_heal-router-200",
+                                                        "code_easyep_k48_g3-code-160k_heal-router-200"]),
+    ("DeepSeek-V2-Lite", "dsv2lite", "2 shared experts", ["math_easyep_k32", "math_easyep_k48_g3-math-160k_heal-router-200",
+                                                          "code_easyep_k48_g3-code-160k_heal-router-200"]),
+]
+OOD_BUDGET = {"q30b": "EASY-EP and ours: 64/128", "moonlight": "EASY-EP 32/64, ours 48/64",
+              "dsv2lite": "EASY-EP 32/64, ours 48/64"}
+
+
+def plot_talk_ood_code(roots: dict[str, Path], out: Path) -> None:
+    """Out-of-domain code, in the main_comparison layout: a math specialist (EASY-EP, and our method) scored on code,
+    next to our in-domain code specialist and the full model; code accuracy (top) and size (bottom), as % of full."""
+    code = ["humaneval", "mbpp"]
+    series = [("Full model", BLUE, None), ("EASY-EP, math specialist", ORANGE, None),
+              ("Our method, math specialist", GREEN, None), ("Our method, code specialist (in domain)", GREEN, "///")]
+    rows = []
+    for name, arch, shared, tags in OOD_CODE_SPECS:
+        tags = ["full"] + tags
+        acc = [_mean_bench(roots[arch], t, code) for t in tags]
+        if None in acc:
+            print(f"[viz_cross] talk_ood_code: skipping {arch} (missing summaries)")
+            continue
+        rows.append({"name": name, "arch": arch, "shared": shared, "acc": acc,
+                     "gb": [_tag_gb(roots[arch], t, arch) for t in tags]})
+    if not rows:
+        return
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(11.0, 9.6))
+    x = np.arange(len(rows))
+    w, vfs = 0.2, 9.5
+    for i, r in enumerate(rows):
+        for j, (lbl, c, hatch) in enumerate(series):
+            xx = x[i] + (j - 1.5) * w
+            leg = lbl if i == 0 else None
+            for ax, v, ref in ((ax1, r["acc"][j], r["acc"][0]), (ax2, r["gb"][j], r["gb"][0])):
+                ax.bar(xx, v / ref * 100, w, color=c, hatch=hatch, edgecolor="white" if hatch else None,
+                       linewidth=0, label=leg, zorder=3)
+            ax1.text(xx, r["acc"][j] / r["acc"][0] * 100 + 1.2, f"{r['acc'][j]:.1f}", ha="center", va="bottom",
+                     fontsize=vfs, color=DARK)
+            ax2.text(xx, r["gb"][j] / r["gb"][0] * 100 + 1.2, f"{r['gb'][j]:.1f}", ha="center", va="bottom",
+                     fontsize=vfs, color=DARK)
+    for ax in (ax1, ax2):
+        ax.set_xticks(x)
+        ax.set_xticklabels([f"{r['name']}\n{r['shared']}\n{OOD_BUDGET[r['arch']]}" for r in rows], fontsize=11)
+        ax.set_ylim(0, 118)
+        ax.axhline(100, color=GRAY, linestyle="--", linewidth=1.0, zorder=2)
+        _soft_grid(ax)
+    q = rows[0]
+    ax1.set_ylabel("Code accuracy (% of full model)")
+    ax1.set_title(f"Code accuracy of a math specialist; {q['name']} keeps {q['acc'][1] / q['acc'][0] * 100:.0f}%, "
+                  "models with shared experts keep more; labels = raw score")
+    ax2.set_ylabel("Model size (% of full model)")
+    ax2.set_title("Size: the math and code specialists of our method are the same size; labels = GB")
+    handles, labels = ax1.get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper center", ncol=4, bbox_to_anchor=(0.5, 0.965), fontsize=10)
+    fig.suptitle("Out of domain: math specialists scored on code, full model vs. EASY-EP vs. our method", fontsize=14,
+                 y=0.995)
+    fig.text(0.5, 0.005, "Code = mean of HumanEval and MBPP pass@1. Math specialist = experts kept for math, run on code "
+             "(out of domain); code specialist = our method's in-domain result, for reference.\nEASY-EP is 16-bit; our "
+             "method is 3-bit + router-fix heal. Moonlight and DeepSeek-V2-Lite have no code scores for 16-bit EASY-EP at "
+             "48 of 64 experts, so their EASY-EP bar keeps 32 of 64.\nOnly these three models have a math specialist "
+             "scored on code.", ha="center", va="bottom", fontsize=8.5, color=GRAY)
+    fig.tight_layout(rect=(0, 0.07, 1, 0.94), h_pad=2.5)
+    _save(fig, out, "talk_ood_code")
 
 
 def plot_q235_expert_budget(roots: dict[str, Path], out: Path) -> None:
@@ -2130,6 +2224,7 @@ def main() -> None:
     plot_talk_retained_vs_memory(roots, out)
     plot_talk_blended(roots, out)
     plot_talk_big_vs_small(roots, out)
+    plot_talk_ood_code(roots, out)
 
 
 if __name__ == "__main__":

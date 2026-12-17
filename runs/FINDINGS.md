@@ -3,7 +3,7 @@
 Running notes, newest last. "TV" = mean per-token sampled-distribution TV to the full bf16 model, teacher-forced on
 the full model's own generations (phase-2 proxy: TV <= 0.05 always healthy, >= 0.12 always collapsed, but it once
 mis-ranked two healthy configs). Memory is analytic (`quant.model_bytes`), non-expert weights bf16 (~3.1 GB floor).
-Quantization is RTN fake-quant, asymmetric, group 128.
+Early screens use asymmetric group-128 RTN fake quantization. Later entries include domain GPTQ, router healing, and a packed INT4 verification.
 
 ## 2026-11-25 ~03:30 ET: SNR statistics + first divergence screen
 
@@ -744,7 +744,7 @@ These jobs are preemptible and requeue; their tags are unchanged, so the analysi
 - ~02:30: on 2× H100 only, scavenger estimated a 2026-12-02 start. Allowing 2× Max-Q (`Features=h100|h100-nvl|maxq`)
   pulled the estimate to 2026-11-29 ~24:00 – 11-30 05:00. Limits raised for Max-Q speed: math k48 pipeline 10 h,
   sci/med 6 h, healsel kept at 9 h (N=4).
-- ~04:30: 4 heal jobs are running on 2× GPU scavenger nodes (gpu3203, gpu3210): 9756523–26. The 2-GPU teacher path works,
+- ~04:30: 4 heal jobs are running on 2× GPU scavenger nodes ([cluster node], [cluster node]): 9756523–26. The 2-GPU teacher path works,
   at about 9 s/step (≈30 min per heal). 9756527–30 are estimated to start 08:15–17:20.
 
 ### 2026-11-29 ~05:20 — pipeline replication, medical (9756525): **does not replicate**
@@ -845,7 +845,7 @@ Submitted (scavenger):
 User's choices: Qwen3-235B-A22B (same architecture: 128 experts, top-8, 94 layers); core claims on math + medical;
 weights in the scratch HF cache, over the 512 GB soft quota (~/data = shared nopi group dir, not writable).
 **Delete models--Qwen--Qwen3-235B-A22B when the study ends.** Settings in `slurm/q235.env`
-(MODEL, WORK=/oscar/scratch/kcho29/easyep235).
+(MODEL, WORK=/oscar/scratch/$USER/easyep235).
 
 Code changes so a 470 GB teacher works:
 - `heal`: the teacher runs once up front (final hidden states on the completion positions + lm_head, ~3 GB) and is freed
@@ -971,7 +971,7 @@ No speedup at batch 1 (still top-8 active experts per token); up to 1.26–1.43�
       | **48 (62.5% pruned)** | **0.079** | **0.496** | **0.513** |
       | 32 (75% pruned) | 0.129 | 0.633 | — |
     - **Key scale insight:** Unlike 30B (where gating/frequency already collapse at `k=64`), 235B is redundant enough to survive `k=64` across methods and hits a sharp **6.3× separation cliff at `k=48`** (`0.079` vs `0.496/0.513`). Auto-selector picked **`M* = 48`**.
-  - **Stage 3A results so far (`9853786`, running 8h57m / 30h on `gpu3212` after `heal.py` multi-GPU fix):**
+  - **Stage 3A results so far (`9853786`, running 8h57m / 30h on `[cluster node]` after `heal.py` multi-GPU fix):**
     - `math_easyep_k48` (62.5% pruned, ~185 GB, unhealed, 75 min @ 1,120 tok/s): **82.5 / 71.7 / 54.2** (**mean 69.4%**, 2.5–5.0% trunc) — ties full 470 GB model on AIME24!
     - **`math_easyep_k48 + heal router` (KL, 200 steps, 92.5m heal + 89m eval @ 1,060 tok/s):** **81.7 / 78.3 / 53.3** (**mean 71.1%**, **+1.7** over unhealed, within **2.2 pts** of full 470 GB 73.3% despite pruning 62.5% of experts; AIME25 jumps +6.6 pts `71.7 → 78.3%`; 2.5–4.2% trunc; `val_kl 0.0735 → 0.0509`, `best_step = 150`, surgical `dW/W = 3.13%`, `topk_ov = 94.6%`, `dead = 0.0000`).
     - `math_gating_k48 + heal router` (KL, 200 steps, 92m heal + 188m eval): **0.0 / 0.0 / 0.0** (**mean 0.0%**, 75–78% trunc). `val_kl` dropped 3.4× (`1.9960 → 0.5870`, `dW/W = 5.31%`, `topk_ov = 62.4%`), but `0.587` is still ~10× above a healthy model. **Major boundary finding:** at 62.5% pruning on 235B, naive `gating` (`tv = 0.496`, `val_kl = 2.00`) causes *irrecoverable capacity destruction* (like 30B `random k64` / `gating k32`), NOT mild routing collapse — proving EASY-EP's expert selection remains decisive at aggressive pruning ratios!
@@ -982,8 +982,8 @@ No speedup at batch 1 (still top-8 active experts per token); up to 1.26–1.43�
   - **Zone 3 (`≥ 0.15`):** irrecoverable capacity cliff (30B `easyep k32+heal` `0.154 → 27.2%`; 30B `random k64` `0.545 → 0.0%`; 235B `gating k48` `0.587 → 0.0%`).
 - **NEW Edge-Scale Study Launched — `allenai/OLMoE-1B-7B-0125-Instruct` (6.9B total / 1.3B active, 13.84 GB → 2.22 GB `k32+3b` / 1.90 GB `k24+3b` / 1.59 GB `k16+3b`):**
   - Generalized `quant.py` (`intermediate_size` fallback), `data.py` (`gsm8k_train` disjoint calibration), `generate.py` (chat-template `enable_thinking` guard + `max_tokens` clamp); added `test_olmoe_end_to_end` (39/39 tests pass) and `slurm/olmoe_all.sbatch`.
-  - Queued as **`9880327`** (`olmoe-all`, 1 GPU on `gpu-he` condo, 6h, est. start **17:46 ET today**; outputs in `/oscar/scratch/kcho29/easyep_olmoe/`).
-- **30B remaining (both RUNNING on scavenger):** `9790347` (`e-math-k64-heal-off`, 2h22m/4h on `gpu2701`), `9790345` (`e-mix-k64-broad`, 2h21m/3h on `gpu2703`).
+  - Queued as **`9880327`** (`olmoe-all`, 1 GPU on `gpu-he` condo, 6h, est. start **17:46 ET today**; outputs in `/oscar/scratch/$USER/easyep_olmoe/`).
+- **30B remaining (both RUNNING on scavenger):** `9790347` (`e-math-k64-heal-off`, 2h22m/4h on `[cluster node]`), `9790345` (`e-mix-k64-broad`, 2h21m/3h on `[cluster node]`).
 - **Timed out (not rerun unless needed):** `9790343` (`e-math-k64-broad`, 3h limit, hit ~85–95%), `9803584` & `9803588` (off-domain MedQA on math-pruned models — heavy looping).
 - **Completed & synced above:** `9790328` (`e-sci-heal-easyep-k64` → 63.0%, 0.25% trunc). Note: `9780342` and `9780345` timed out earlier and were split into `9803580–89` (of which `m5g` and both `gpqa` halves completed above).
 
@@ -1224,3 +1224,14 @@ Auditing the raw `.jsonl` outputs on MedQA ($n=1,273$) reveals that the apparent
   - Packed 9,216 expert tensors into real `awq_moe_wna16_int4` safetensors: **`10.60 GB` on disk** (vs. `10.61 GB` analytic `quant.model_bytes`, 0.1% match).
   - Real vLLM GPU memory on H100/B200: **`11.79 GiB` consumed** (weights + CUDA context) + `1.18 GiB` peak activation + `0.21 GiB` CUDA graph (vs. `31.76 GiB` for bf16 `k64`).
   - Accuracy parity on AIME 2024 (`n=8`, 240 seqs): **`77.9%` real packed INT4** vs. **`76.7%` simulated fake-quant** (`runs/eval/math_easyep_k64_q4`).
+
+
+## 2026-12-08 documentation snapshot
+
+The final comparison in [the README](../README.md#results) covers six MoE checkpoints evaluated on all four domains. OLMoE, Moonlight, DeepSeek-V2-Lite, and Mixtral have partial domain coverage. The blended comparison equally weights domains after averaging the benchmarks within each domain. See the [figure code](../src/easyep/viz_cross.py) for exact tags.
+
+- **Official comparisons.** MiniCPM5-15B specialists average 77.5% at 5.4 GB and MiniCPM5-2B averages 67.9% at 5.0 GB. Qwen4 specialists average 84.7% at 12.0 GB and the official FP8 release averages 87.9% at an estimated 37.1 GB. The selected Qwen4 math specialist uses GPTQ without the router-healing step.
+- **Qwen3-235B.** The 3-bit, 48-expert math specialist is 49.5 GB at 71.1%. For science and code, 64-expert configurations reached 71.0% and 79.7%, respectively, at 60.6 GB. The reported medicine specialist uses 48 experts and scores 89.0% at 49.5 GB. See the [expert-budget figure](../figs/q235_expert_budget.png).
+- **Cross-domain code.** Saved math-specialist coding scores cover Qwen3-30B, Moonlight, and DeepSeek-V2-Lite. Other model families have in-domain results in their respective result folders. See the [coding comparison](../figs/ood_coding_cliff.png).
+
+Dated queue notes in earlier entries refer to those runs at the time of writing. Use the model-specific result roots in the [playbook](../docs/AGENT_PLAYBOOK.md#2-how-to-decode-experiment-tags--result-files) to locate saved scores.
