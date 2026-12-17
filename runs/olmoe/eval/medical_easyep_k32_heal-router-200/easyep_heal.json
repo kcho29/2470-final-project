@@ -3,7 +3,7 @@
   "student": "/dev/shm/easyep_olmoe-9885131/medical_easyep_k32_heal-router-200",
   "teacher": "allenai/OLMoE-1B-7B-0125-Instruct",
   "calib": [
-   "/oscar/scratch/kcho29/easyep_olmoe/calib/medical/medqa_train.jsonl"
+   "/oscar/scratch/$USER/easyep_olmoe/calib/medical/medqa_train.jsonl"
   ],
   "loss": "kl",
   "train": "router",
@@ -23,7 +23,7 @@
   "seed": 0,
   "device": null,
   "teacher_device": null,
-  "teacher_cache": "/oscar/scratch/kcho29/easyep_olmoe/teacher/medical__OLMoE-1B-7B-0125-Instruct.pt",
+  "teacher_cache": "/oscar/scratch/$USER/easyep_olmoe/teacher/medical__OLMoE-1B-7B-0125-Instruct.pt",
   "dtype": "bfloat16",
   "attn": "sdpa",
   "out": "/dev/shm/easyep_olmoe-9885131/medical_easyep_k32_heal-router-200.healed"

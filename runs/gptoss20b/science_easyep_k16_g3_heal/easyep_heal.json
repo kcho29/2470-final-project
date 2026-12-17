@@ -3,7 +3,7 @@
   "student": "/dev/shm/easyep-gptoss20b-science-10111288/science_easyep_k16_g3_heal",
   "teacher": "openai/gpt-oss-20b",
   "calib": [
-   "/oscar/scratch/kcho29/easyep_gptoss20b/calib/science/gpqa_main_nodiamond.jsonl"
+   "/oscar/scratch/$USER/easyep_gptoss20b/calib/science/gpqa_main_nodiamond.jsonl"
   ],
   "loss": "kl",
   "train": "router",
@@ -23,7 +23,7 @@
   "seed": 0,
   "device": "cuda",
   "teacher_device": "cuda",
-  "teacher_cache": "/oscar/scratch/kcho29/easyep_gptoss20b/teacher/science__gpt-oss-20b.pt",
+  "teacher_cache": "/oscar/scratch/$USER/easyep_gptoss20b/teacher/science__gpt-oss-20b.pt",
   "dtype": "bfloat16",
   "attn": "sdpa",
   "out": "/dev/shm/easyep-gptoss20b-science-10111288/science_easyep_k16_g3_heal.healed"

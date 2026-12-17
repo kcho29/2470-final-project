@@ -3,7 +3,7 @@
   "student": "/dev/shm/easyep-9803590/science_gating_k64_heal-router-200",
   "teacher": "Qwen/Qwen3-30B-A3B",
   "calib": [
-   "/oscar/scratch/kcho29/easyep/calib/science/gpqa_main_nodiamond.jsonl"
+   "/oscar/scratch/$USER/easyep/calib/science/gpqa_main_nodiamond.jsonl"
   ],
   "loss": "kl",
   "train": "router",
@@ -23,7 +23,7 @@
   "seed": 0,
   "device": null,
   "teacher_device": null,
-  "teacher_cache": "/oscar/scratch/kcho29/easyep/teacher/science__Qwen3-30B-A3B.pt",
+  "teacher_cache": "/oscar/scratch/$USER/easyep/teacher/science__Qwen3-30B-A3B.pt",
   "dtype": "bfloat16",
   "attn": "sdpa",
   "out": "/dev/shm/easyep-9803590/science_gating_k64_heal-router-200.healed"

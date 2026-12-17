@@ -3,7 +3,7 @@
   "student": "/dev/shm/easyep-moonlight-10012155/math_easyep_k32_heal-router-200",
   "teacher": "moonshotai/Moonlight-16B-A3B-Instruct",
   "calib": [
-   "/oscar/scratch/kcho29/easyep_moonlight/calib/math/gsm8k_train.jsonl"
+   "/oscar/scratch/$USER/easyep_moonlight/calib/math/gsm8k_train.jsonl"
   ],
   "loss": "kl",
   "train": "router",
@@ -23,7 +23,7 @@
   "seed": 0,
   "device": null,
   "teacher_device": null,
-  "teacher_cache": "/oscar/scratch/kcho29/easyep_moonlight/teacher/math__Moonlight-16B-A3B-Instruct.pt",
+  "teacher_cache": "/oscar/scratch/$USER/easyep_moonlight/teacher/math__Moonlight-16B-A3B-Instruct.pt",
   "dtype": "bfloat16",
   "attn": "sdpa",
   "out": "/dev/shm/easyep-moonlight-10012155/math_easyep_k32_heal-router-200.healed"

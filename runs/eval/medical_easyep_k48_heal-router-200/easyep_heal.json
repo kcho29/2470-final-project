@@ -3,7 +3,7 @@
   "student": "/dev/shm/easyep-9739494/medical_easyep_k48_heal-router-200",
   "teacher": "Qwen/Qwen3-30B-A3B",
   "calib": [
-   "/oscar/scratch/kcho29/easyep/calib/medical/medqa_train.jsonl"
+   "/oscar/scratch/$USER/easyep/calib/medical/medqa_train.jsonl"
   ],
   "train": "router",
   "lora_rank": 16,

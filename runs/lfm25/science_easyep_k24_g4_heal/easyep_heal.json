@@ -3,7 +3,7 @@
   "student": "/dev/shm/easyep-lfm25-science-10111806/science_easyep_k24_g4_heal",
   "teacher": "LiquidAI/LFM2.5-8B-A1B",
   "calib": [
-   "/oscar/scratch/kcho29/easyep_lfm25/calib/science/gpqa_main_nodiamond.jsonl"
+   "/oscar/scratch/$USER/easyep_lfm25/calib/science/gpqa_main_nodiamond.jsonl"
   ],
   "loss": "kl",
   "train": "router",
@@ -23,7 +23,7 @@
   "seed": 0,
   "device": "cuda",
   "teacher_device": "cuda",
-  "teacher_cache": "/oscar/scratch/kcho29/easyep_lfm25/teacher/science_k24__LFM2.5-8B-A1B.pt",
+  "teacher_cache": "/oscar/scratch/$USER/easyep_lfm25/teacher/science_k24__LFM2.5-8B-A1B.pt",
   "dtype": "bfloat16",
   "attn": "sdpa",
   "out": "/dev/shm/easyep-lfm25-science-10111806/science_easyep_k24_g4_heal.healed"

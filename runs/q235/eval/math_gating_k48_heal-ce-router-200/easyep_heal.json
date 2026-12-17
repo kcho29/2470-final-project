@@ -3,7 +3,7 @@
   "student": "/dev/shm/easyep235-9853786/math_gating_k48_heal-ce-router-200",
   "teacher": null,
   "calib": [
-   "/oscar/scratch/kcho29/easyep235/calib/math/aime23.jsonl"
+   "/oscar/scratch/$USER/easyep235/calib/math/aime23.jsonl"
   ],
   "loss": "ce",
   "train": "router",

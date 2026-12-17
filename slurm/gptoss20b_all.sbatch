@@ -12,9 +12,9 @@
 # Setup log dir once:
 #   mkdir -p /oscar/scratch/$USER/easyep_gptoss20b/logs
 #
-# Launch on ANY B200 / H100 / Max-Q node (exclude gpu4004 only):
+# Launch on ANY B200 / H100 / Max-Q node:
 #   for D in math science medical code; do
-#     DOM=$D GPUS="b200|h100|maxq" EXCLUDE=gpu4004 FORCE=condo \
+#     DOM=$D GPUS="b200|h100|maxq" FORCE=condo \
 #       slurm/submit.sh -J "gptoss-$D" slurm/gptoss20b_all.sbatch
 #   done
 #

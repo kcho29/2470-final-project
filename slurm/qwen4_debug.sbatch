@@ -8,7 +8,7 @@
 #   5. Serve the pruned+GPTQ+healed Qwen4 checkpoint in vLLM-qwen4.sif on 2 AIME24 problems!
 #
 # Launch on a native CUDA-13.4 B200 (driver 615.71.10):
-#   GPUS=b200 EXCLUDE=gpu4001,gpu4004,gpu4006 FORCE=condo slurm/submit.sh slurm/qwen4_debug.sbatch
+#   GPUS=b200 FORCE=condo slurm/submit.sh slurm/qwen4_debug.sbatch
 #SBATCH -J qwen4-debug
 #SBATCH -c 16
 #SBATCH --mem=240G

@@ -3,7 +3,7 @@
   "student": "/dev/shm/easyep-minicpm5-math-10111779/math_easyep_k64_g3_heal",
   "teacher": "openbmb/MiniCPM5-15B-A2.5B",
   "calib": [
-   "/oscar/scratch/kcho29/easyep_minicpm5/calib/math/aime23.jsonl"
+   "/oscar/scratch/$USER/easyep_minicpm5/calib/math/aime23.jsonl"
   ],
   "loss": "kl",
   "train": "router",
@@ -23,7 +23,7 @@
   "seed": 0,
   "device": "cuda",
   "teacher_device": "cuda",
-  "teacher_cache": "/oscar/scratch/kcho29/easyep_minicpm5/teacher/math__MiniCPM5-15B-A2.5B.pt",
+  "teacher_cache": "/oscar/scratch/$USER/easyep_minicpm5/teacher/math__MiniCPM5-15B-A2.5B.pt",
   "dtype": "bfloat16",
   "attn": "sdpa",
   "out": "/dev/shm/easyep-minicpm5-math-10111779/math_easyep_k64_g3_heal.healed"

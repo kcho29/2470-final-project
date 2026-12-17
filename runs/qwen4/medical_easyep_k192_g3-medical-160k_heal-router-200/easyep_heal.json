@@ -3,7 +3,7 @@
   "student": "/jobtmp/kcho29/easyep-qwen4-medical-10144371/medical_easyep_k192_g3-medical-160k_heal-router-200",
   "teacher": "Qwen/Qwen4-35B-A3B",
   "calib": [
-   "/oscar/scratch/kcho29/easyep_qwen4/calib/medical/medqa_train.jsonl"
+   "/oscar/scratch/$USER/easyep_qwen4/calib/medical/medqa_train.jsonl"
   ],
   "loss": "kl",
   "train": "router",
@@ -23,7 +23,7 @@
   "seed": 0,
   "device": "cuda",
   "teacher_device": "cuda",
-  "teacher_cache": "/oscar/scratch/kcho29/easyep_qwen4/teacher/medical__Qwen4-35B-A3B.pt",
+  "teacher_cache": "/oscar/scratch/$USER/easyep_qwen4/teacher/medical__Qwen4-35B-A3B.pt",
   "dtype": "bfloat16",
   "attn": "sdpa",
   "out": "/jobtmp/kcho29/easyep-qwen4-medical-10144371/medical_easyep_k192_g3-medical-160k_heal-router-200.healed"

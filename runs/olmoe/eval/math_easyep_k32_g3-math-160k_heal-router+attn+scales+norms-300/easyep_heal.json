@@ -3,7 +3,7 @@
   "student": "/dev/shm/easyep-olmoe-smash-10008524/math_easyep_k32_g3-math-160k_heal-router+attn+scales+norms-300",
   "teacher": "allenai/OLMoE-1B-7B-0125-Instruct",
   "calib": [
-   "/oscar/scratch/kcho29/easyep_olmoe/calib/math/gsm8k_train.jsonl"
+   "/oscar/scratch/$USER/easyep_olmoe/calib/math/gsm8k_train.jsonl"
   ],
   "loss": "kl",
   "train": "router,attn,scales,norms",
@@ -23,7 +23,7 @@
   "seed": 0,
   "device": null,
   "teacher_device": null,
-  "teacher_cache": "/oscar/scratch/kcho29/easyep_olmoe/teacher/math__OLMoE-1B-7B-0125-Instruct.pt",
+  "teacher_cache": "/oscar/scratch/$USER/easyep_olmoe/teacher/math__OLMoE-1B-7B-0125-Instruct.pt",
   "dtype": "bfloat16",
   "attn": "sdpa",
   "out": "/dev/shm/easyep-olmoe-smash-10008524/math_easyep_k32_g3-math-160k_heal-router+attn+scales+norms-300.healed"

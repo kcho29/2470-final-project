@@ -3,7 +3,7 @@
   "student": "/dev/shm/easyep-sqat-10008525/math_easyep_k64_g2-math-160k_heal-router+attn+scales+norms-300",
   "teacher": "Qwen/Qwen3-30B-A3B",
   "calib": [
-   "/oscar/scratch/kcho29/easyep/calib/math/aime23.jsonl"
+   "/oscar/scratch/$USER/easyep/calib/math/aime23.jsonl"
   ],
   "loss": "kl",
   "train": "router,attn,scales,norms",
@@ -23,7 +23,7 @@
   "seed": 0,
   "device": null,
   "teacher_device": null,
-  "teacher_cache": "/oscar/scratch/kcho29/easyep/teacher/math__Qwen3-30B-A3B.pt",
+  "teacher_cache": "/oscar/scratch/$USER/easyep/teacher/math__Qwen3-30B-A3B.pt",
   "dtype": "bfloat16",
   "attn": "sdpa",
   "out": "/dev/shm/easyep-sqat-10008525/math_easyep_k64_g2-math-160k_heal-router+attn+scales+norms-300.healed"

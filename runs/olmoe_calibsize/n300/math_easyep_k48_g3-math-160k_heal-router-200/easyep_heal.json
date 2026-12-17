@@ -3,7 +3,7 @@
   "student": "/dev/shm/easyep_olmoe_calibsize-10708600/n300_g3",
   "teacher": "allenai/OLMoE-1B-7B-0125-Instruct",
   "calib": [
-   "/oscar/scratch/aborra1/easyep_olmoe_calibsize/n300/calib.jsonl"
+   "/oscar/scratch/$USER/easyep_olmoe_calibsize/n300/calib.jsonl"
   ],
   "loss": "kl",
   "train": "router",
@@ -23,7 +23,7 @@
   "seed": 0,
   "device": null,
   "teacher_device": null,
-  "teacher_cache": "/oscar/scratch/aborra1/easyep_olmoe_calibsize/n300/teacher/math__OLMoE-1B-7B-0125-Instruct.pt",
+  "teacher_cache": "/oscar/scratch/$USER/easyep_olmoe_calibsize/n300/teacher/math__OLMoE-1B-7B-0125-Instruct.pt",
   "dtype": "bfloat16",
   "attn": "sdpa",
   "out": "/dev/shm/easyep_olmoe_calibsize-10708600/n300_g3.healed"

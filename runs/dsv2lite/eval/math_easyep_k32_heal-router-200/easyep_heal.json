@@ -3,7 +3,7 @@
   "student": "/dev/shm/easyep-dsv2lite-10012159/math_easyep_k32_heal-router-200",
   "teacher": "deepseek-ai/DeepSeek-V2-Lite-Chat",
   "calib": [
-   "/oscar/scratch/kcho29/easyep_dsv2lite/calib/math/gsm8k_train.jsonl"
+   "/oscar/scratch/$USER/easyep_dsv2lite/calib/math/gsm8k_train.jsonl"
   ],
   "loss": "kl",
   "train": "router",
@@ -23,7 +23,7 @@
   "seed": 0,
   "device": null,
   "teacher_device": null,
-  "teacher_cache": "/oscar/scratch/kcho29/easyep_dsv2lite/teacher/math__DeepSeek-V2-Lite-Chat.pt",
+  "teacher_cache": "/oscar/scratch/$USER/easyep_dsv2lite/teacher/math__DeepSeek-V2-Lite-Chat.pt",
   "dtype": "bfloat16",
   "attn": "sdpa",
   "out": "/dev/shm/easyep-dsv2lite-10012159/math_easyep_k32_heal-router-200.healed"

@@ -3,7 +3,7 @@
   "student": "/dev/shm/easyep-9756523/math_easyep_k48_g3-math-160k_heal-router-200",
   "teacher": "Qwen/Qwen3-30B-A3B",
   "calib": [
-   "/oscar/scratch/kcho29/easyep/calib/math/aime23.jsonl"
+   "/oscar/scratch/$USER/easyep/calib/math/aime23.jsonl"
   ],
   "train": "router",
   "lora_rank": 16,

@@ -3,7 +3,7 @@
   "student": "/dev/shm/easyep-mixtral-10008527/math_gating_k4_heal-ce-router-200",
   "teacher": null,
   "calib": [
-   "/oscar/scratch/kcho29/easyep_mixtral/calib/math/gsm8k_train.jsonl"
+   "/oscar/scratch/$USER/easyep_mixtral/calib/math/gsm8k_train.jsonl"
   ],
   "loss": "ce",
   "train": "router",

@@ -11,3 +11,15 @@ __pycache__/
 *.npz
 *.jsonl
 *.safetensors
+
+# Local credentials, coding-agent state, and generated previews
+.env
+.env.*
+.claude/
+.agents/
+.codex/
+.aws/
+work/
+
+# Local course report and LaTeX build products
+/final-report/

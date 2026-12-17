@@ -3,7 +3,7 @@
   "student": "/dev/shm/easyep-gptoss20b-code-10111290/code_easyep_k16_g3_heal",
   "teacher": "openai/gpt-oss-20b",
   "calib": [
-   "/oscar/scratch/kcho29/easyep_gptoss20b/calib/code/lcb_v3.jsonl"
+   "/oscar/scratch/$USER/easyep_gptoss20b/calib/code/lcb_v3.jsonl"
   ],
   "loss": "kl",
   "train": "router",
@@ -23,7 +23,7 @@
   "seed": 0,
   "device": "cuda",
   "teacher_device": "cuda",
-  "teacher_cache": "/oscar/scratch/kcho29/easyep_gptoss20b/teacher/code__gpt-oss-20b.pt",
+  "teacher_cache": "/oscar/scratch/$USER/easyep_gptoss20b/teacher/code__gpt-oss-20b.pt",
   "dtype": "bfloat16",
   "attn": "sdpa",
   "out": "/dev/shm/easyep-gptoss20b-code-10111290/code_easyep_k16_g3_heal.healed"

@@ -1,9 +1,9 @@
 {
   "k": 48,
   "seed_dirs": {
-    "easyep_olmoe_seed0": "/oscar/scratch/jwung/easyep_olmoe_seed0",
-    "easyep_olmoe_seed1": "/oscar/scratch/jwung/easyep_olmoe_seed1",
-    "easyep_olmoe_seed2": "/oscar/scratch/jwung/easyep_olmoe_seed2"
+    "easyep_olmoe_seed0": "/oscar/scratch/$USER/easyep_olmoe_seed0",
+    "easyep_olmoe_seed1": "/oscar/scratch/$USER/easyep_olmoe_seed1",
+    "easyep_olmoe_seed2": "/oscar/scratch/$USER/easyep_olmoe_seed2"
   },
   "tokens": {
     "easyep_olmoe_seed0": {

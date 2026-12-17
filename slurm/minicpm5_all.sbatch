@@ -16,7 +16,7 @@
 #
 # Launch on driver-615+ Blackwell nodes (prefer B200, or B200|Max-Q; exclude drv575/cuInit nodes):
 #   for D in math science medical code; do
-#     DOM=$D GPUS="b200|maxq" EXCLUDE=gpu4001,gpu4004,gpu4006 FORCE=condo \
+#     DOM=$D GPUS="b200|maxq" FORCE=condo \
 #       slurm/submit.sh -J "mcpm5-$D" slurm/minicpm5_all.sbatch
 #   done
 #

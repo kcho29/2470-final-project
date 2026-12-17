@@ -9,9 +9,9 @@
 # - Prunes to K=48 (189 GB) FIRST before GPTQ (bit-exact to --keep on 470 GB, 2.5x faster & zero CPU offload).
 #
 # Usage:
-#   DOM=science GPUS=b200 EXCLUDE=gpu4004 FORCE=condo slurm/submit.sh -J q235-sci --gres=gpu:4 --mem=240G -t 08:00:00 slurm/q235_multidomain.sbatch
-#   DOM=code    GPUS=b200 EXCLUDE=gpu4004 FORCE=condo slurm/submit.sh -J q235-code --gres=gpu:4 --mem=240G -t 06:00:00 slurm/q235_multidomain.sbatch
-#   DOM=medical GPUS="b200|maxq" EXCLUDE=gpu4004 FORCE=condo slurm/submit.sh -J q235-med --gres=gpu:4 --mem=240G -t 04:00:00 slurm/q235_multidomain.sbatch
+#   DOM=science GPUS=b200 FORCE=condo slurm/submit.sh -J q235-sci --gres=gpu:4 --mem=240G -t 08:00:00 slurm/q235_multidomain.sbatch
+#   DOM=code    GPUS=b200 FORCE=condo slurm/submit.sh -J q235-code --gres=gpu:4 --mem=240G -t 06:00:00 slurm/q235_multidomain.sbatch
+#   DOM=medical GPUS="b200|maxq" FORCE=condo slurm/submit.sh -J q235-med --gres=gpu:4 --mem=240G -t 04:00:00 slurm/q235_multidomain.sbatch
 #
 #SBATCH -J q235-md
 #SBATCH -c 16

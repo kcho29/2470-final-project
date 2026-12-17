@@ -3,7 +3,7 @@
   "student": "/dev/shm/easyep-moonlight-10012155/math_gating_k32_heal-ce-router-200",
   "teacher": null,
   "calib": [
-   "/oscar/scratch/kcho29/easyep_moonlight/calib/math/gsm8k_train.jsonl"
+   "/oscar/scratch/$USER/easyep_moonlight/calib/math/gsm8k_train.jsonl"
   ],
   "loss": "ce",
   "train": "router",
