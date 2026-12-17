@@ -1,0 +1,16 @@
+{
+  "tag": "n5_math_easyep_k48",
+  "model": "/dev/shm/easyep_olmoe_calibsize-10708600/n5_math_easyep_k48",
+  "bench": "gsm8k",
+  "n": 1,
+  "num_problems": 1319,
+  "pass@1": 59.05989385898408,
+  "mean_tokens": 308.7035633055345,
+  "truncated_frac": 0.003032600454890068,
+  "batch_gen_seconds": 264.46399664878845,
+  "batch_output_tok_per_s": 3073.1328660941313,
+  "batch_benches": [
+    "gsm8k",
+    "math500"
+  ]
+}

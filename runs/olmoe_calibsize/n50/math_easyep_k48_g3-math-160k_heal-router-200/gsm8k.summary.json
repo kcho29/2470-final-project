@@ -1,0 +1,16 @@
+{
+  "tag": "n50_math_easyep_k48_g3-math-160k_heal-router-200",
+  "model": "/dev/shm/easyep_olmoe_calibsize-10708600/n50_g3.healed",
+  "bench": "gsm8k",
+  "n": 1,
+  "num_problems": 1319,
+  "pass@1": 58.22592873388931,
+  "mean_tokens": 304.50341167551176,
+  "truncated_frac": 0.000758150113722517,
+  "batch_gen_seconds": 284.3711099624634,
+  "batch_output_tok_per_s": 2807.1838946838593,
+  "batch_benches": [
+    "gsm8k",
+    "math500"
+  ]
+}
